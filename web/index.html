@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OrionMail – Tahakkuk &amp; Müşteri Mail Merkezi</title>
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="OrionMail">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css?v=4">
+</head>
+<body>
+  <!-- PIN girişi (yalnızca telefondan / ağdan erişimde) -->
+  <div id="login" class="login hidden">
+    <div class="login-card glass">
+      <img src="/icons/icon-192.png" alt="" class="login-icon">
+      <h1>OrionMail</h1>
+      <p class="muted">Devam etmek için ofis PIN kodunu girin.</p>
+      <form id="loginForm">
+        <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
+        <button class="btn primary block" type="submit">Giriş</button>
+      </form>
+      <p id="loginErr" class="err"></p>
+    </div>
+  </div>
+
+  <div class="app" id="app">
+    <!-- ===== Kenar çubuğu ===== -->
+    <aside class="sidebar glass">
+      <div class="brand">
+        <img src="/icons/icon-192.png" alt="">
+        <div><b>OrionMail</b><span class="muted small">Müşavirlik Mail Merkezi</span></div>
+      </div>
+
+      <!-- Gmail tarzı Yeni Mail / Hatırlatma Oluştur butonu -->
+      <button class="compose-fab" id="btnCompose">
+        <i data-icon="pencil"></i>
+        <span>Yeni Mail / Hatırlatma</span>
+      </button>
+      <button class="btn small capsule" id="btnBulkQuick" style="margin:0 14px 10px;justify-content:center;font-weight:600" title="Tüm aktif mükelleflere ayrı ayrı hızlı toplu mail hazırla">
+        <span>⚡ Hızlı Toplu Mail</span>
+      </button>
+
+      <nav id="nav" class="nav">
+        <div class="nav-section">Posta &amp; Kuyruk</div>
+        <a data-view="all"><i data-icon="tray"></i><span>Tümü / Kuyruk</span><em data-count="all"></em></a>
+        <a data-view="pending"><i data-icon="clock"></i><span>Onay Bekleyenler</span><em data-count="pending"></em></a>
+        <a data-view="vade"><i data-icon="calendar"></i><span>Vade Hatırlatma</span><em data-count="vade" class="orange"></em></a>
+        <a data-view="warnings"><i data-icon="warn"></i><span>Uyarılar &amp; Eksikler</span><em data-count="warnings" class="red"></em></a>
+        <a data-view="zero"><i data-icon="zero"></i><span>Sıfır / İstisna</span><em data-count="zero"></em></a>
+        <div class="nav-section">Müşteriler &amp; Kayıtlar</div>
+        <a data-view="rehber"><i data-icon="person"></i><span>Müşteriler &amp; Mailler</span><em data-count="rehber"></em></a>
+        <a data-view="sent"><i data-icon="paperplane"></i><span>Gönderilmiş Mailler</span><em data-count="sent"></em></a>
+      </nav>
+      <div class="sidebar-foot">
+        <div id="modeBadge" class="mode-badge"></div>
+        <div class="small muted" id="footInfo"></div>
+      </div>
+    </aside>
+
+    <!-- ===== Ana alan ===== -->
+    <main class="main">
+      <header class="toolbar glass">
+        <div class="tb-left">
+          <button class="icon-btn mobile-only" id="backBtn" title="Geri"><i data-icon="chevron-left"></i></button>
+          <h2 id="viewTitle">Kuyruk</h2>
+        </div>
+        <div class="tb-center">
+          <div class="segmented" id="segment">
+            <button data-seg="">Tümü</button>
+            <button data-seg="Hazır">Hazır</button>
+            <button data-seg="Kontrol Gerekli">Kontrol</button>
+            <button data-seg="Engelli">Engelli</button>
+          </div>
+        </div>
+        <div class="tb-right">
+          <div class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="Müşteri, mail, VKN ara..."></div>
+          <button class="btn capsule" id="btnScan" title="Tahakkuk ve Ay Klasörlerini Tara"><i data-icon="folder"></i><span>Klasörü Tara</span></button>
+          <button class="btn danger-soft" id="btnLastDay" title="Tüm aktif mükelleflere vergi ödemesi Son Gün Çağrısı hazırla"><i data-icon="bell"></i><span>Son Gün Çağrısı</span></button>
+          <button class="btn capsule" id="btnRefresh" title="Yenile"><i data-icon="refresh"></i><span>Yenile</span></button>
+          <button class="btn capsule" id="btnTest" title="Test Maili Gönder"><i data-icon="flask"></i><span>Test Maili</span></button>
+          <button class="btn capsule" id="btnSmtp" title="Gönderen Mail ve Şifre Ayarları"><i data-icon="mail"></i><span>Mail Ayarı</span></button>
+          <button class="btn primary" id="btnSend"><i data-icon="paperplane"></i><span>Onaylananları Gönder</span><b id="approvedCount" class="pill"></b></button>
+        </div>
+      </header>
+
+      <div id="banners" class="banners"></div>
+
+      <div class="content" id="content">
+        <section class="list-pane" id="listPane">
+          <div style="padding:8px 14px;border-bottom:1px solid var(--sep);display:flex;align-items:center;justify-content:space-between;background:var(--surface)">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:600">
+              <input type="checkbox" id="listSelectAll" style="width:15px;height:15px">
+              <span>Kuyruktakilerin Tümünü Seç</span>
+            </label>
+            <span class="small muted" id="listCountInfo"></span>
+          </div>
+          <div id="bulkBar" class="bulk-bar hidden">
+            <span id="bulkInfo"></span>
+            <button class="btn small primary" data-bulk="EVET">Onayla</button>
+            <button class="btn small success" id="bulkSend">Seçilenleri Gönder</button>
+            <button class="btn small capsule" data-bulk="BEKLE">Beklet</button>
+            <button class="btn small danger-soft" data-bulk="HAYIR">Reddet</button>
+            <button class="btn small danger-soft" id="bulkDelete">Kuyruktan Sil</button>
+            <button class="btn small plain" id="bulkClear">Seçimi Kaldır</button>
+          </div>
+          <div id="list" class="list"></div>
+        </section>
+        <section class="detail-pane" id="detailPane">
+          <div id="detail" class="detail empty-state">
+            <i data-icon="doc" class="big"></i>
+            <p>Önizlemek için soldan bir kayıt seçin veya sol üstten <b>Yeni Mail / Hatırlatma</b> oluşturun.</p>
+          </div>
+        </section>
+        <section class="table-pane hidden" id="tablePane"></section>
+      </div>
+    </main>
+
+    <!-- ===== Mobil sekme çubuğu ===== -->
+    <nav class="tabbar glass" id="tabbar">
+      <a data-view="pending"><i data-icon="clock"></i><span>Onay</span><em data-count="pending"></em></a>
+      <a data-view="rehber"><i data-icon="person"></i><span>Müşteriler</span></a>
+      <a data-view="compose-mobile"><i data-icon="pencil"></i><span>Yeni Mail</span></a>
+      <a data-view="vade"><i data-icon="calendar"></i><span>Vade</span><em data-count="vade" class="orange"></em></a>
+      <a data-view="more"><i data-icon="ellipsis"></i><span>Diğer</span></a>
+    </nav>
+  </div>
+
+  <!-- ===== Gmail Tarzı Yeni Mail / Hatırlatma Penceresi ===== -->
+  <div id="composeModal" class="compose-backdrop hidden">
+    <div class="compose-window">
+      <div class="compose-header">
+        <div>
+          <b>Yeni Hatırlatma / Müşteri Maili</b>
+          <span class="compose-sub" id="composeSubInfo">Hatırlatma türünü seçtiğinizde konu ve metin otomatik değişir</span>
+        </div>
+        <button class="icon-btn light" id="composeClose" title="Kapat"><i data-icon="xmark"></i></button>
+      </div>
+
+      <div class="compose-body">
+        <!-- 1. Müşteri Seçimi (isim + mail otomatik gelir, çoklu seçim destekli) -->
+        <div class="c-row">
+          <label>Mükellef(ler)</label>
+          <div class="c-field">
+            <div id="composeChips" class="c-chips"></div>
+            <div class="c-picker-bar">
+              <input id="composeCustSearch" type="search" placeholder="Müşteri adı, kısa kod, VKN veya mail yazarak seçin...">
+              <button type="button" class="btn small capsule" id="composeAllActive" title="Mail adresi tanımlı tüm aktif mükellefleri seç">Tüm Aktifleri Seç</button>
+              <button type="button" class="btn small plain" id="composeClearCust">Temizle</button>
+            </div>
+            <div id="composeDropdown" class="c-dropdown hidden"></div>
+          </div>
+        </div>
+
+        <!-- 2. Alıcı & CC (tek müşteri seçiliyse doğrudan düzenlenebilir) -->
+        <div class="c-row two-col" id="composeAddrRow">
+          <div>
+            <label>Alıcı Mail (To)</label>
+            <input id="composeTo" type="email" placeholder="ornek@firma.com">
+          </div>
+          <div>
+            <label>CC Mailler</label>
+            <input id="composeCc" type="text" placeholder="muhasebe@firma.com, ortak@firma.com">
+          </div>
+        </div>
+
+        <!-- 3. Ne Hatırlatması Yapılacak? + Dönem / Tutar / Vade -->
+        <div class="c-row template-bar">
+          <div class="tpl-select-wrap">
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span>Ne Hatırlatması?</span>
+              <span style="display:flex;gap:6px">
+                <button type="button" class="btn small capsule" id="composeSaveTpl" style="padding:2px 8px;font-size:11px" title="Yazdığınız konu ve metni yeni şablon olarak kaydedin">+ Şablon Kaydet</button>
+                <button type="button" class="btn small danger-soft hidden" id="composeDelTpl" style="padding:2px 8px;font-size:11px" title="Seçili özel şablonu sil">Sil</button>
+              </span>
+            </label>
+            <select id="composeTpl"></select>
+          </div>
+          <div>
+            <label>Dönem</label>
+            <input id="composeDonem" type="text" placeholder="KASIM 2026">
+          </div>
+          <div>
+            <label>Tutar (Opsiyonel)</label>
+            <input id="composeTutar" type="text" placeholder="15.443,70">
+          </div>
+          <div>
+            <label>Son Ödeme / Vade</label>
+            <input id="composeVade" type="date">
+          </div>
+        </div>
+
+        <!-- 4. Konu -->
+        <div class="c-row">
+          <label>Konu</label>
+          <input id="composeSubject" type="text" placeholder="Mail konusu...">
+        </div>
+
+        <!-- 5. Mail Gövdesi -->
+        <div class="c-editor-wrap">
+          <textarea id="composeText" rows="10" placeholder="Mail metni..."></textarea>
+        </div>
+
+        <!-- 6. Opsiyonel PDF / Evrak Eki -->
+        <div class="c-attach-bar">
+          <label class="btn small capsule" for="composeFile">
+            <i data-icon="paperclip"></i><span>PDF / Dosya Ekle (Opsiyonel)</span>
+          </label>
+          <input id="composeFile" type="file" accept=".pdf,.xlsx,.xls,.png,.jpg,.jpeg" class="hidden">
+          <span id="composeFileName" class="muted small">Ek seçilmedi</span>
+          <button type="button" id="composeFileClear" class="btn small plain hidden">Kaldır</button>
+        </div>
+      </div>
+
+      <div class="compose-footer">
+        <span class="muted small" id="composeHint">Çoklu mükellef seçtiğinizde her mükellefe kendi ünvanı ve mailiyle ayrı taslak açılır.</span>
+        <div class="compose-actions">
+          <button type="button" class="btn capsule" id="composeQueue">Taslak Kuyruğuna Ekle</button>
+          <button type="button" class="btn primary" id="composeApproveQueue"><i data-icon="check"></i><span>Onaylı Olarak Kuyruğa Ekle</span></button>
+          <button type="button" class="btn success" id="composeSendNow"><i data-icon="paperplane"></i><span>Hemen Gönder</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alt sayfa / onay iletişim kutusu -->
+  <div id="sheet" class="sheet-backdrop hidden">
+    <div class="sheet glass">
+      <h3 id="sheetTitle"></h3>
+      <div id="sheetBody" class="sheet-body"></div>
+      <div id="sheetActions" class="sheet-actions"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script src="/app.js?v=5"></script>
+</body>
+</html>

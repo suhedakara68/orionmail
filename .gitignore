@@ -1,0 +1,10 @@
+.env
+veri/
+build/
+dist/
+__pycache__/
+*.pyc
+onay_kuyrugu.xlsx
+gonderim_gecmisi.xlsx
+Musteri_Rehberi_Birlesik_VKN.xlsx
+tahakkuk/
