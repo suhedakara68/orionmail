@@ -58,8 +58,17 @@ class Processor:
                 log.info("Aynı içerikli dosya zaten kuyrukta (#%s): %s", mevcut["id"], path.name)
                 self._dosya_kaydet(path, st, sha, mevcut["id"], "Mükerrer dosya – mevcut kayıt")
                 return mevcut["id"]
+            gonderilmis = self.db.one(
+                "SELECT id, musteri, zaman FROM history WHERE durum='Gönderildi' AND sha256=? AND sha256<>''",
+                (sha,),
+            )
+            if gonderilmis:
+                log.info("Daha önce gönderilmiş tahakkuk atlandı (%s): %s", gonderilmis["zaman"], path.name)
+                self._dosya_kaydet(path, st, sha, None, f"Daha önce gönderildi ({gonderilmis['zaman'][:10]})")
+                return None
 
-            watch_dir = settings.path("WATCH_DIR")
+            watch_dirs = settings.watch_dirs()
+            watch_dir = next((d for d in watch_dirs if d.resolve() in path.resolve().parents), watch_dirs[0])
             if settings.bool("SADECE_TAHAKKUK"):
                 yol_bilgi = parse_yol(path, watch_dir=watch_dir)
                 if yol_bilgi.dosya_belge_turu in ("BYN", "HZM", "BLD") or yol_bilgi.belge_turu in ("BYN", "HZM", "BLD"):

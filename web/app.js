@@ -34,6 +34,8 @@
     pending: "Onay Bekleyenler",
     vade: "Vade Hatırlatma (3 Gün)",
     warnings: "Uyarılar & Eksikler",
+    unmatched: "Eşleşmeyenler (VKN / Mail)",
+    processed: "İşlenen Dosyalar",
     zero: "Sıfır / İstisna",
     sent: "Gönderilmiş Mailler",
     rehber: "Müşteriler & Mailler",
@@ -156,7 +158,11 @@
         : `Mobil PWA kapalı (<code>APP_PIN</code> belirleyin)`);
 
     // Uyarı / İlerleme bantları
+    document.body.classList.toggle("viewer-mode", !!st.sadece_izleme);
     const b = [];
+    if (st.sadece_izleme) {
+      b.push(`<div class="banner blue">${icon("info")}<span><b>👁️ Sadece İzleme Modu:</b> Tüm kayıtları, PDF'leri ve gönderim durumlarını inceleyebilirsiniz. Mail gönderme ve düzenleme yetkisi yalnızca yöneticidedir.</span></div>`);
+    }
     if (st.gonderim && st.gonderim.calisiyor) {
       const g = st.gonderim;
       const done = (g.gonderilen || 0) + (g.hata || 0);
@@ -365,6 +371,11 @@
         <button class="btn capsule" data-act="test-tek">${icon("flask")}<span>Bu Taslağı Test Et</span></button>
         ${!gonderilmis && !engel && d.onay !== "EVET" && !kritikOnayGerek ? `<button class="btn success" data-act="onay-ve-gonder">${icon("paperplane")}<span>Onayla ve Gönder</span></button>` : ""}
         ${d.gonderilebilir ? `<button class="btn success" data-act="gonder-tek">${icon("paperplane")}<span>Şimdi Gönder</span></button>` : ""}
+        ${!gonderilmis && (d.telefon || !d.ana_mail || !d.ana_mail.includes("@")) ? `
+          <button class="btn capsule" style="border-color:#22c55e;color:#15803d" data-act="wp-open">💬 WhatsApp Web'de Aç${d.telefon ? ` (${esc(d.telefon)})` : ""}</button>
+          ${d.ek_var ? `<button class="btn capsule" data-act="wp-reveal">📂 PDF'i Klasörde Göster</button>` : ""}
+          <button class="btn capsule" data-act="wp-done">✅ WhatsApp'tan Gönderildi</button>
+        ` : ""}
       </div>
 
       <div class="cards">
@@ -584,6 +595,24 @@
         const r = await api("/api/send", { method: "POST", body: { ids: [d.id] } });
         toast(r.mesaj, !r.ok);
         await reloadView(false);
+      } else if (act === "wp-open") {
+        const rawDigits = String(d.telefon || "").replace(/\D/g, "");
+        const intl = rawDigits.startsWith("90") ? rawDigits : (rawDigits.startsWith("0") ? "9" + rawDigits : (rawDigits ? "90" + rawDigits : ""));
+        try { await navigator.clipboard.writeText(d.mail_metin || ""); } catch {}
+        if (intl) {
+          window.open(`https://wa.me/${intl}?text=${encodeURIComponent(d.mail_metin || "")}`, "_blank", "noopener");
+          toast("WhatsApp sohbeti açıldı ve mesaj panoya kopyalandı");
+        } else {
+          window.open("https://web.whatsapp.com", "_blank", "noopener");
+          toast("Telefon no kayıtlı değil; mesaj kopyalandı ve WhatsApp Web açıldı");
+        }
+      } else if (act === "wp-reveal") {
+        const r = await api(`/api/items/${d.id}/reveal-pdf`, { method: "POST", body: {} });
+        toast(r.mesaj, !r.ok);
+      } else if (act === "wp-done") {
+        const r = await api(`/api/items/${d.id}/mark-wp`, { method: "POST", body: {} });
+        toast(r.mesaj, !r.ok);
+        await reloadView(false);
       }
     } catch (err) {
       toast(err.message, true);
@@ -605,23 +634,25 @@
         <div style="display:flex;gap:8px;align-items:center">
           ${rows.some((x) => x.durum === "Hata") ? `<button class="btn small primary" id="btnHistRetry">Hatalıları Tekrar Gönder</button>` : ""}
           <a class="btn small capsule" href="/api/history/export" download="OrionMail_Gonderim_Raporu.xlsx">📊 Excel Raporu İndir</a>
+          ${rows.length ? `<button class="btn small danger-soft" id="btnHistClear">Geçmişi Temizle</button>` : ""}
         </div>
       </div>
       <div class="table-card">
         <table class="t">
-          <thead><tr><th>Zaman</th><th>Durum</th><th>VKN</th><th>Müşteri</th><th>Konu / Dönem</th><th class="num">Tutar</th><th>Alıcı / CC</th><th>Dosya</th></tr></thead>
+          <thead><tr><th>Zaman</th><th>Durum</th><th>VKN</th><th>Müşteri</th><th>Konu / Dönem</th><th class="num">Tutar</th><th>Alıcı / CC</th><th>Dosya</th><th class="num">İşlem</th></tr></thead>
           <tbody>
             ${flt.map((r) => `
               <tr>
                 <td class="num">${esc((r.zaman || "").replace("T", " "))}</td>
-                <td><span class="tag ${r.durum === "Gönderildi" ? "green" : r.durum === "Hata" ? "red" : "purple"}">${esc(r.durum)}</span>${r.hata ? `<div class="small muted">${esc(r.hata)}</div>` : ""}</td>
+                <td><span class="tag ${r.durum === "Gönderildi" || r.durum === "WhatsApp Gönderildi" ? "green" : r.durum === "Hata" ? "red" : "purple"}">${esc(r.durum)}</span>${r.hata ? `<div class="small muted">${esc(r.hata)}</div>` : ""}</td>
                 <td class="num">${esc(r.vkn)}</td>
                 <td><b>${esc(r.musteri)}</b></td>
                 <td>${esc(r.konu)} · ${esc(r.donem)}</td>
                 <td class="num">${esc(r.tutar ? r.tutar + " TL" : "—")}</td>
                 <td>${esc(r.ana_alici)}${r.cc ? `<div class="small muted">${esc(r.cc)}</div>` : ""}</td>
                 <td class="small">${esc(r.dosya)}</td>
-              </tr>`).join("") || `<tr><td colspan="8" class="muted">Henüz gönderim kaydı yok.</td></tr>`}
+                <td class="num"><button class="btn small danger-soft" data-hist-del="${r.id}">Sil</button></td>
+              </tr>`).join("") || `<tr><td colspan="9" class="muted">Henüz gönderim kaydı yok.</td></tr>`}
           </tbody>
         </table>
       </div>`;
@@ -629,6 +660,73 @@
       const r = await api("/api/send/retry-failed", { method: "POST" });
       toast(r.mesaj, !r.ok);
       await reloadView(false);
+    });
+    $("#btnHistClear")?.addEventListener("click", () => {
+      openSheet("Gönderim Geçmişini Temizle", "<p>Tüm gönderim geçmişi kayıtlarını silmek istiyor musunuz?</p>", [
+        { label: "Vazgeç", cls: "capsule" },
+        { label: "Evet, Temizle", cls: "danger-soft", onClick: async () => { const r = await api("/api/history/delete", { method: "POST", body: { all: true } }); toast(r.mesaj); await reloadView(false); } },
+      ]);
+    });
+    $$("[data-hist-del]", $("#tablePane")).forEach((b) => {
+      b.addEventListener("click", async () => {
+        const id = Number(b.getAttribute("data-hist-del"));
+        const r = await api("/api/history/delete", { method: "POST", body: { ids: [id] } });
+        toast(r.mesaj);
+        await reloadView(false);
+      });
+    });
+  }
+
+  async function renderProcessed() {
+    const rows = await api("/api/files");
+    const q = S.q.trim().toLocaleLowerCase("tr");
+    const flt = rows.filter((r) => !q || `${r.path} ${r.vkn || ""} ${r.firma_adi || ""} ${r.sonuc || ""} ${r.durum || ""}`.toLocaleLowerCase("tr").includes(q));
+    $("#tablePane").innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+        <div class="stat-row" style="margin-bottom:0">
+          <div class="stat"><b>${rows.length}</b><span>Toplam İşlenen Dosya</span></div>
+          <div class="stat"><b>${rows.filter((x) => (x.durum || "") === "Gönderildi" || (x.sonuc || "").includes("gönderildi")).length}</b><span>Gönderilen</span></div>
+          <div class="stat"><b>${rows.filter((x) => x.seviye === "ENGEL" || x.seviye === "KRITIK").length}</b><span>Eşleşmeyen / Uyarılı</span></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          ${rows.length ? `<button class="btn small danger-soft" id="btnFilesClear">Tümünü Temizle</button>` : ""}
+        </div>
+      </div>
+      <div class="table-card">
+        <table class="t">
+          <thead><tr><th>İşlenme Zamanı</th><th>Dosya Adı</th><th>VKN</th><th>Müşteri</th><th>Konu / Dönem</th><th>Sonuç / Durum</th><th class="num">İşlem</th></tr></thead>
+          <tbody>
+            ${flt.map((r) => {
+              const ad = (r.path || "").split(/[\\/]/).pop() || r.path;
+              const sonuc = r.durum || r.sonuc || "—";
+              const cls = sonuc === "Gönderildi" || sonuc.includes("gönderildi") ? "green" : (r.seviye === "ENGEL" || r.seviye === "KRITIK" ? "red" : "blue");
+              return `
+              <tr>
+                <td class="num">${esc((r.processed_at || "").replace("T", " "))}</td>
+                <td><b>${esc(ad)}</b><div class="small muted">${esc(r.path)}</div></td>
+                <td class="num">${esc(r.vkn || "—")}</td>
+                <td>${esc(r.firma_adi || "—")}</td>
+                <td>${esc(r.konu || "—")}${r.donem ? " · " + esc(r.donem) : ""}</td>
+                <td><span class="tag ${cls}">${esc(sonuc)}</span></td>
+                <td class="num"><button class="btn small danger-soft" data-file-del="${esc(r.path)}">Sil</button></td>
+              </tr>`;
+            }).join("") || `<tr><td colspan="7" class="muted">Henüz işlenen dosya yok.</td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+    $("#btnFilesClear")?.addEventListener("click", () => {
+      openSheet("İşlenen Dosyaları Temizle", "<p>İşlenen dosya kayıtlarını temizlemek istiyor musunuz? (Diskteki PDF dosyalarınız silinmez, yalnızca yeniden taranabilir hale gelir.)</p>", [
+        { label: "Vazgeç", cls: "capsule" },
+        { label: "Evet, Temizle", cls: "danger-soft", onClick: async () => { const r = await api("/api/files/delete", { method: "POST", body: { all: true } }); toast(r.mesaj); await reloadView(false); } },
+      ]);
+    });
+    $$("[data-file-del]", $("#tablePane")).forEach((b) => {
+      b.addEventListener("click", async () => {
+        const p = b.getAttribute("data-file-del");
+        const r = await api("/api/files/delete", { method: "POST", body: { paths: [p] } });
+        toast(r.mesaj);
+        await reloadView(false);
+      });
     });
   }
 
@@ -695,10 +793,12 @@
                 </td>
                 <td>
                   <input class="inline-input" style="min-width:150px" type="text" data-f="not_" value="${esc(m.not_)}" placeholder="Özel not...">
+                  <input class="inline-input" style="min-width:150px;margin-top:4px" type="text" data-f="telefon" value="${esc(m.telefon || "")}" placeholder="WhatsApp Tel (05xx...)">
                 </td>
                 <td class="num" style="white-space:nowrap">
                   <button class="btn small capsule" data-rehber-save="${m.satir}" title="Excel'e Kaydet">${icon("check")}<span>Kaydet</span></button>
                   <button class="btn small primary" data-rehber-mail="${m.satir}" title="Bu müşteriye yeni hatırlatma / mail oluştur">${icon("mail")}<span>Mail Hazırla</span></button>
+                  ${m.telefon || String(m.ana_mail || "").toUpperCase().includes("WP") ? `<button class="btn small capsule" style="border-color:#22c55e;color:#15803d" data-rehber-wp="${m.satir}" title="Kategori seçip WhatsApp mesajı hazırla">💬 WP</button>` : ""}
                   <button class="btn small capsule" data-rehber-toggle="${m.satir}" data-aktif="${m.aktif ? "1" : "0"}" title="Aktif / Pasif durumunu değiştir">${m.aktif ? "Pasif Yap" : "Aktif Yap"}</button>
                   <button class="btn small danger-soft" data-rehber-del="${m.satir}" data-firma="${esc(m.firma)}" title="Müşteriyi sil">Sil</button>
                 </td>
@@ -732,6 +832,7 @@
           <div><label class="small muted">Ana Mail Adresi</label><input class="inline-input" style="width:100%" id="addMail" type="email" placeholder="ornek@firma.com"></div>
           <div><label class="small muted">CC Mail Adresleri (virgülle ayırabilirsiniz)</label><input class="inline-input" style="width:100%" id="addCc" placeholder="muhasebe@firma.com, ortak@firma.com"></div>
           <div><label class="small muted">Özel Not</label><input class="inline-input" style="width:100%" id="addNot" placeholder="Opsiyonel not..."></div>
+          <div><label class="small muted">WhatsApp Telefon</label><input class="inline-input" style="width:100%" id="addTel" placeholder="05xx xxx xx xx"></div>
         </div>`,
         [
           { label: "Vazgeç", cls: "capsule" },
@@ -743,6 +844,7 @@
                 ana_mail: $("#addMail")?.value || "",
                 cc: $("#addCc")?.value || "",
                 not_: $("#addNot")?.value || "",
+                telefon: $("#addTel")?.value || "",
               };
               const r = await api("/api/rehber/add", { method: "POST", body });
               toast(r.mesaj);
@@ -805,6 +907,66 @@
       });
     });
 
+    $$("[data-rehber-wp]", $("#tablePane")).forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const satir = Number(btn.getAttribute("data-rehber-wp"));
+        const m = S.customers.find((x) => x.satir === satir);
+        if (!m) return;
+        await ensureCatalogLoaded();
+        openSheet(
+          `WhatsApp Mesajı Hazırla – ${m.firma}`,
+          `<div style="display:grid;gap:10px">
+            <div><label class="small muted">Kategori / Şablon Seçin</label><select class="inline-input" style="width:100%" id="wpTplSel">${S.templates.map((s) => `<option value="${esc(s.kod)}">${esc(s.etiket)}</option>`).join("")}</select></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <div><label class="small muted">Dönem</label><input class="inline-input" style="width:100%" id="wpDonem" value="${esc(defaultPeriodLabel())}"></div>
+              <div><label class="small muted">Tutar (Opsiyonel)</label><input class="inline-input" style="width:100%" id="wpTutar" placeholder="Örn: 8.250,00"></div>
+            </div>
+            <div id="wpEkBox" class="small muted hidden"></div>
+            <div><label class="small muted">Mesaj Metni (Düzenleyebilirsiniz)</label><textarea class="inline-input" style="width:100%;min-height:170px;font-family:inherit" id="wpText"></textarea></div>
+          </div>`,
+          [
+            { label: "Kapat", cls: "capsule" },
+            {
+              label: "💬 WhatsApp Web'de Aç", cls: "success", onClick: async () => {
+                const txt = $("#wpText")?.value || "";
+                try { await navigator.clipboard.writeText(txt); } catch {}
+                const rawDigits = String(m.telefon || "").replace(/\D/g, "");
+                const intl = rawDigits.startsWith("90") ? rawDigits : (rawDigits.startsWith("0") ? "9" + rawDigits : (rawDigits ? "90" + rawDigits : ""));
+                const url = intl ? `https://wa.me/${intl}?text=${encodeURIComponent(txt)}` : "https://web.whatsapp.com";
+                window.open(url, "_blank", "noopener");
+                toast("WhatsApp sohbeti açıldı ve mesaj panoya kopyalandı");
+              }
+            },
+          ]
+        );
+        const updWp = async () => {
+          const kod = $("#wpTplSel")?.value || "SIRKULER_2026_096";
+          const sb = await api("/api/templates/preview", {
+            method: "POST",
+            body: { sablon_kod: kod, satir: m.satir, firma_adi: m.mail_firma_adi || m.firma, donem: $("#wpDonem")?.value || "", tutar: $("#wpTutar")?.value || "" },
+          });
+          if ($("#wpText")) $("#wpText").value = sb.metin || "";
+          const ekBox = $("#wpEkBox");
+          if (ekBox) {
+            if (sb.varsayilan_ek_adi) {
+              ekBox.classList.remove("hidden");
+              ekBox.innerHTML = `📎 <b>Ek PDF:</b> ${esc(sb.varsayilan_ek_adi)} <button type="button" class="btn small capsule" id="wpRevealEk" style="margin-left:8px;padding:2px 8px">📂 PDF'i Klasörde Göster</button>`;
+              $("#wpRevealEk")?.addEventListener("click", async () => {
+                const r = await api("/api/templates/reveal-ek", { method: "POST", body: { sablon_kod: kod } });
+                toast(r.mesaj, !r.ok);
+              });
+            } else {
+              ekBox.classList.add("hidden");
+              ekBox.innerHTML = "";
+            }
+          }
+        };
+        $("#wpTplSel")?.addEventListener("change", updWp);
+        $("#wpDonem")?.addEventListener("input", updWp);
+        $("#wpTutar")?.addEventListener("input", updWp);
+        await updWp();
+      });
+    });
     $$("[data-rehber-save]", $("#tablePane")).forEach((btn) => {
       btn.addEventListener("click", async () => {
         const satir = Number(btn.getAttribute("data-rehber-save"));
@@ -815,6 +977,7 @@
           ana_mail: $('[data-f="ana_mail"]', tr).value,
           cc: $('[data-f="cc"]', tr).value,
           not_: $('[data-f="not_"]', tr).value,
+          telefon: $('[data-f="telefon"]', tr).value,
         };
         try {
           const r = await api("/api/rehber/update", { method: "POST", body });
@@ -879,7 +1042,7 @@
     $("#viewTitle").textContent = TITLES[view] || "Kuyruk";
     $$("#nav a, #tabbar a").forEach((a) => a.classList.toggle("active", a.getAttribute("data-view") === view));
 
-    const isTable = view === "sent" || view === "rehber";
+    const isTable = view === "sent" || view === "rehber" || view === "processed";
     $("#content").classList.toggle("full", isTable);
     $("#listPane").classList.toggle("hidden", isTable);
     $("#detailPane").classList.toggle("hidden", isTable);
@@ -900,6 +1063,7 @@
     S.lastVersion = st.version;
     if (S.view === "sent") return renderHistory();
     if (S.view === "rehber") return renderRehber();
+    if (S.view === "processed") return renderProcessed();
     S.items = await api(`/api/items?view=${encodeURIComponent(S.view)}`);
     renderList();
     if (keepSelection && S.selectedId && S.items.some((x) => x.id === S.selectedId)) {
@@ -962,6 +1126,7 @@
     S.q = e.target.value;
     if (S.view === "sent") renderHistory();
     else if (S.view === "rehber") renderRehber();
+    else if (S.view === "processed") renderProcessed();
     else renderList();
   });
 

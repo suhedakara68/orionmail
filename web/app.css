@@ -67,6 +67,27 @@ body {
 .muted { color: var(--text-2); }
 .small { font-size: 12px; }
 .hidden { display: none !important; }
+body.viewer-mode #btnCompose,
+body.viewer-mode #btnBulkQuick,
+body.viewer-mode #btnSend,
+body.viewer-mode #btnLastDay,
+body.viewer-mode #btnTest,
+body.viewer-mode #btnSmtp,
+body.viewer-mode #btnScan,
+body.viewer-mode #bulkBar,
+body.viewer-mode .actions,
+body.viewer-mode [data-rehber-save],
+body.viewer-mode [data-rehber-mail],
+body.viewer-mode [data-rehber-toggle],
+body.viewer-mode [data-rehber-del],
+body.viewer-mode #btnRehberEkle,
+body.viewer-mode #btnRehberSeciliMail,
+body.viewer-mode #btnHistRetry,
+body.viewer-mode #btnHistClear,
+body.viewer-mode [data-hist-del],
+body.viewer-mode #btnFilesClear,
+body.viewer-mode [data-file-del],
+body.viewer-mode label[for="rehberImportFile"] { display: none !important; }
 a { color: var(--accent); text-decoration: none; cursor: pointer; }
 
 .glass {

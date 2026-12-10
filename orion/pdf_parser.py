@@ -46,6 +46,9 @@ VERGI_KODLARI = {
     "0010": ("KURUMLAR", "Kurumlar Vergisi"),
     "0032": ("GECICI", "Gelir Geçici Vergi"),
     "0033": ("GECICI", "Kurumlar Geçici Vergi"),
+    "0059": ("TURIZM", "Konaklama Vergisi"),
+    "4071": ("TURIZM", "Turizm Payı"),
+    "9095": ("GEKAP", "Geri Kazanım Katılım Payı (GEKAP)"),
 }
 
 # Dosya adındaki KONU -> PDF ana vergi kodu beklentisi (çapraz doğrulama)
@@ -60,6 +63,7 @@ KONU_ETIKET = {
     "KDV": "KDV", "KDV1": "KDV", "KDV2": "KDV2 (Tevkifat)", "MUH": "Muhtasar",
     "SGK": "SGK", "DAMGA": "Damga Vergisi", "GECICI": "Geçici Vergi",
     "KURUMLAR": "Kurumlar Vergisi", "GELIR": "Gelir Vergisi",
+    "TURIZM": "Turizm Payı / Konaklama", "GEKAP": "GEKAP (Geri Kazanım Katılım Payı)",
 }
 
 BELGE_ETIKET = {"BYN": "Beyanname", "TAH": "Tahakkuk Fişi", "THK": "Tahakkuk Fişi",
@@ -201,6 +205,7 @@ def _konu_bul(folded: str) -> str:
         ("MUHSGK", "MUH"), ("MUHTASAR", "MUH"), ("MUH", "MUH"),
         ("SGK", "SGK"), ("DAMGA", "DAMGA"), ("GECICI", "GECICI"),
         ("KURUMLAR", "KURUMLAR"), ("GELIR", "GELIR"),
+        ("TURIZM", "TURIZM"), ("KONAKLAMA", "TURIZM"), ("GEKAP", "GEKAP"),
     ):
         if re.search(rf"(?<![A-Z0-9]){k}(?![A-Z0-9])", folded):
             return norm

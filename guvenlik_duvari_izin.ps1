@@ -14,7 +14,7 @@ New-NetFirewallRule `
     -Action Allow `
     -Protocol TCP `
     -LocalPort $Port `
-    -Profile Private `
+    -Profile Any `
     | Out-Null
 
-Write-Host "Guvenlik duvari kurali eklendi: $ruleName (Yalnizca Ozel/Ofis Wi-Fi agi)" -ForegroundColor Green
+Write-Host "Guvenlik duvari kurali eklendi: $ruleName (TCP $Port acik)" -ForegroundColor Green

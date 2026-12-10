@@ -77,7 +77,8 @@ DEFAULTS: dict[str, str] = {
     # --- Sunucu / mobil erişim ---
     "HOST": "0.0.0.0",              # 0.0.0.0 = aynı Wi-Fi'deki cihazlar erişebilir
     "PORT": "8765",
-    "APP_PIN": "",                  # Telefondan erişim PIN'i (önerilir). Localhost PIN istemez.
+    "APP_PIN": "",                  # Yönetici PIN'i (onay & gönderim). Localhost PIN istemez.
+    "IZLEME_PIN": "",               # Sadece İzleme (salt okunur) personel PIN'i – mail gönderemez.
     "SSL_CERT": "",                 # Opsiyonel HTTPS sertifikası (PWA tam kurulum için)
     "SSL_KEY": "",
     "PENCERE_AC": "True",           # Başlatınca masaüstü penceresi açılsın mı?
@@ -140,6 +141,18 @@ class Settings:
     def path(self, key: str) -> Path:
         p = Path(os.path.expandvars(self._v.get(key, "")))
         return p if p.is_absolute() else (BASE_DIR / p)
+
+    def watch_dirs(self) -> list[Path]:
+        """WATCH_DIR içinde ';' ile ayrılmış bir veya birden fazla klasör yolunu döner."""
+        raw = self._v.get("WATCH_DIR", "")
+        parts = [x.strip() for x in raw.replace("\n", ";").split(";") if x.strip()]
+        if not parts:
+            return [BASE_DIR / "tahakkuk"]
+        out: list[Path] = []
+        for item in parts:
+            p = Path(os.path.expandvars(item))
+            out.append(p if p.is_absolute() else (BASE_DIR / p))
+        return out
 
     @property
     def smtp_eksikler(self) -> list[str]:

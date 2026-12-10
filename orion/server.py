@@ -14,6 +14,7 @@ import logging
 import mimetypes
 import secrets
 import ssl
+import subprocess
 from datetime import date
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +25,7 @@ from . import composer
 from .config import settings, BASE_DIR, RESOURCE_DIR
 from .engine import App, lan_ip
 from .processor import gonderilebilir_mi, vade_kalan
-from .utils import fmt_date
+from .utils import fmt_date, now_iso
 
 log = logging.getLogger("orion.server")
 WEB_DIR = RESOURCE_DIR / "web"
@@ -49,15 +50,30 @@ class Handler(BaseHTTPRequestHandler):
     def _yerel(self) -> bool:
         return self.client_address[0] in ("127.0.0.1", "::1")
 
-    def _token(self) -> str:
-        return hmac.new(self.secret, settings.get("APP_PIN").encode(), hashlib.sha256).hexdigest()
+    def _token(self, rol: str = "admin") -> str:
+        pin = settings.get("APP_PIN") if rol == "admin" else settings.get("IZLEME_PIN")
+        return hmac.new(self.secret, f"{rol}:{pin}".encode(), hashlib.sha256).hexdigest()
 
-    def _yetkili(self) -> bool:
-        if self._yerel() or not settings.get("APP_PIN"):
-            return True
+    def _rol(self) -> str:
+        if self._yerel():
+            return "admin"
+        if not settings.get("APP_PIN") and not settings.get("IZLEME_PIN"):
+            return "admin"
         c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
         tok = c.get("om_token")
-        return bool(tok) and hmac.compare_digest(tok.value, self._token())
+        if not tok:
+            return ""
+        if settings.get("APP_PIN") and hmac.compare_digest(tok.value, self._token("admin")):
+            return "admin"
+        if settings.get("IZLEME_PIN") and hmac.compare_digest(tok.value, self._token("viewer")):
+            return "viewer"
+        return ""
+
+    def _yetkili(self) -> bool:
+        return self._rol() in ("admin", "viewer")
+
+    def _admin_mi(self) -> bool:
+        return self._rol() == "admin"
 
     def _json(self, data, status: int = 200, extra_headers: dict | None = None) -> None:
         body = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
@@ -129,7 +145,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._dosya(target)
         if path == "/api/auth":
-            return self._json({"yetkili": self._yetkili(), "pin_gerekli": bool(settings.get("APP_PIN"))})
+            return self._json({
+                "yetkili": self._yetkili(),
+                "rol": self._rol(),
+                "sadece_izleme": self._rol() == "viewer",
+                "pin_gerekli": bool(settings.get("APP_PIN") or settings.get("IZLEME_PIN")),
+            })
         if not self._yetkili():
             return self._json({"ok": False, "mesaj": "PIN gerekli"}, 401)
 
@@ -150,6 +171,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self._detay(it))
         if path == "/api/history":
             return self._json(a.db.q("SELECT * FROM history ORDER BY id DESC LIMIT 1000"))
+        if path == "/api/files":
+            return self._json(a.db.q(
+                "SELECT f.path, f.size, f.sha256, f.processed_at, f.item_id, f.sonuc, "
+                "COALESCE(i.firma_adi, h.musteri, '') AS firma_adi, "
+                "COALESCE(i.vkn, h.vkn, '') AS vkn, "
+                "COALESCE(i.konu, h.konu, '') AS konu, "
+                "COALESCE(i.donem, h.donem, '') AS donem, "
+                "COALESCE(i.durum, h.durum, '') AS durum, "
+                "COALESCE(i.seviye, '') AS seviye "
+                "FROM files f "
+                "LEFT JOIN items i ON i.id = f.item_id "
+                "LEFT JOIN history h ON h.sha256 = f.sha256 AND f.sha256 <> '' "
+                "GROUP BY f.path "
+                "ORDER BY f.processed_at DESC LIMIT 1000"
+            ))
         if path == "/api/history/export":
             import io
             import openpyxl
@@ -188,11 +224,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/login":
             pin = str(self._body().get("pin", ""))
             if settings.get("APP_PIN") and hmac.compare_digest(pin, settings.get("APP_PIN")):
-                c = f"om_token={self._token()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"
-                return self._json({"ok": True}, extra_headers={"Set-Cookie": c})
+                c = f"om_token={self._token('admin')}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"
+                return self._json({"ok": True, "rol": "admin"}, extra_headers={"Set-Cookie": c})
+            if settings.get("IZLEME_PIN") and hmac.compare_digest(pin, settings.get("IZLEME_PIN")):
+                c = f"om_token={self._token('viewer')}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"
+                return self._json({"ok": True, "rol": "viewer"}, extra_headers={"Set-Cookie": c})
             return self._json({"ok": False, "mesaj": "PIN hatalı"}, 403)
         if not self._yetkili():
             return self._json({"ok": False, "mesaj": "PIN gerekli"}, 401)
+        if not self._admin_mi() and path != "/api/templates/preview":
+            return self._json({"ok": False, "mesaj": "Bu işlem için yetkiniz yok (Sadece İzleme Modu)"}, 403)
 
         a = self.app
         b = self._body()
@@ -203,6 +244,33 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/items/") and path.endswith("/edit"):
             it = a.processor.taslak_duzenle(int(path.split("/")[3]), b)
             return self._json({"ok": True, "mesaj": "Taslak güncellendi", "item": self._detay(it)})
+        if path.startswith("/api/items/") and path.endswith("/mark-wp"):
+            item_id = int(path.split("/")[3])
+            it = a.db.item(item_id)
+            if not it:
+                return self._json({"ok": False, "mesaj": "Kayıt bulunamadı"}, 404)
+            z = now_iso()
+            a.db.item_guncelle(item_id, {"durum": "Gönderildi", "onay": "EVET", "onay_zamani": z,
+                                         "onay_kaynak": f"{kaynak}-wp", "gonderim_zamani": z, "hata": ""})
+            det = self._detay(it)
+            a.db.gecmis_ekle({
+                "zaman": z, "item_id": item_id, "tur": it["tur"], "vkn": it["vkn"],
+                "musteri": it["firma_adi"] or it["pdf_unvan"], "konu": it["konu"], "donem": it["donem"],
+                "tutar": it["toplam_metin"], "ana_alici": det.get("telefon") or "WhatsApp",
+                "cc": "", "dosya": it["dosya_adi"], "ek": it["ek_yol"],
+                "durum": "WhatsApp Gönderildi", "hata": "",
+                "mail_konu": it["mail_konu"], "message_id": "",
+                "dup_key": it["dup_key"], "sha256": it["sha256"] if it["tur"] == "TAHAKKUK" else "",
+            })
+            return self._json({"ok": True, "mesaj": "WhatsApp gönderimi kaydedildi ve kuyruktan düşüldü",
+                               "item": self._detay(a.db.item(item_id))})
+        if path.startswith("/api/items/") and path.endswith("/reveal-pdf"):
+            item_id = int(path.split("/")[3])
+            it = a.db.item(item_id)
+            if not it or not it.get("ek_yol") or not Path(it["ek_yol"]).exists():
+                return self._json({"ok": False, "mesaj": "PDF dosyası bulunamadı"}, 404)
+            subprocess.Popen(["explorer", f"/select,{Path(it['ek_yol']).resolve()}"])
+            return self._json({"ok": True, "mesaj": "PDF Windows Gezgini'nde açıldı"})
         if path == "/api/rehber/update":
             m = a.rehber.guncelle_satir(int(b["satir"]), b)
             a.processor.yeniden_degerlendir()
@@ -233,6 +301,43 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/templates/delete":
             ok = composer.sablon_sil(str(b.get("kod") or ""))
             return self._json({"ok": ok, "mesaj": "Şablon silindi" if ok else "Yerleşik şablon silinemez"})
+        if path == "/api/files/delete":
+            if b.get("all"):
+                with a.db._lock:
+                    a.db.conn.execute("DELETE FROM files")
+                    a.db.conn.commit()
+                a.db._changed()
+                return self._json({"ok": True, "mesaj": "Tüm işlenen dosya kayıtları temizlendi"})
+            paths = [str(p) for p in (b.get("paths") or []) if p]
+            if paths:
+                ph = ",".join("?" for _ in paths)
+                with a.db._lock:
+                    a.db.conn.execute(f"DELETE FROM files WHERE path IN ({ph})", paths)
+                    a.db.conn.commit()
+                a.db._changed()
+            return self._json({"ok": True, "mesaj": f"{len(paths)} işlenen dosya kaydı silindi"})
+        if path == "/api/history/delete":
+            if b.get("all"):
+                with a.db._lock:
+                    a.db.conn.execute("DELETE FROM history")
+                    a.db.conn.commit()
+                a.db._changed()
+                return self._json({"ok": True, "mesaj": "Gönderim geçmişi temizlendi"})
+            ids = [int(i) for i in (b.get("ids") or [])]
+            if ids:
+                ph = ",".join("?" for _ in ids)
+                with a.db._lock:
+                    a.db.conn.execute(f"DELETE FROM history WHERE id IN ({ph})", ids)
+                    a.db.conn.commit()
+                a.db._changed()
+            return self._json({"ok": True, "mesaj": f"{len(ids)} geçmiş kaydı silindi"})
+        if path == "/api/templates/reveal-ek":
+            sb = composer.sablon_doldur(str(b.get("sablon_kod") or ""))
+            ek = sb.get("varsayilan_ek") or ""
+            if not ek or not Path(ek).exists():
+                return self._json({"ok": False, "mesaj": "Bu şablona bağlı varsayılan PDF eki yok"}, 404)
+            subprocess.Popen(["explorer", f"/select,{Path(ek).resolve()}"])
+            return self._json({"ok": True, "mesaj": f"{Path(ek).name} Windows Gezgini'nde açıldı"})
         if path == "/api/templates/preview":
             firma = str(b.get("firma_adi") or "Mükellefimiz")
             satir = b.get("satir")
@@ -314,6 +419,9 @@ class Handler(BaseHTTPRequestHandler):
         c = lambda sql, args=(): (db.one(sql, args) or {}).get("c", 0)  # noqa: E731
         aktif = "durum NOT IN ('Gönderildi','Reddedildi')"
         vade_n = len(self._liste("vade"))
+        addr = settings.get("MAIL_FROM") or settings.get("SMTP_USER")
+        from_name = settings.get("MAIL_FROM_NAME") or settings.get("OFIS_ADI")
+        gonderen_gorunen = f"{from_name} <{addr}>" if (from_name and addr) else (addr or a.mailer.gonderen())
         return {
             "version": db.version,
             "test_modu": a.mailer.test_modu(),
@@ -327,7 +435,7 @@ class Handler(BaseHTTPRequestHandler):
                 "from_name": settings.get("MAIL_FROM_NAME"),
                 "sifre_var": bool(settings.get("SMTP_PASSWORD")),
             },
-            "gonderen": a.mailer.gonderen(),
+            "gonderen": gonderen_gorunen,
             "watch_dir": str(a.watcher.dir),
             "son_tarama": a.watcher.son_tarama,
             "watch_hata": a.watcher.hata,
@@ -337,6 +445,9 @@ class Handler(BaseHTTPRequestHandler):
             "pin_var": bool(settings.get("APP_PIN")),
             "lan_acik": getattr(a, "dinlenen_host", "") not in ("127.0.0.1", "localhost"),
             "yerel": self._yerel(),
+            "rol": self._rol(),
+            "sadece_izleme": self._rol() == "viewer",
+            "watch_dirs": [str(d) for d in a.watcher.dirs],
             "gonderim": a.mailer.durum,
             "bugun_gonderilen": db.bugun_gonderilen(),
             "gunluk_limit": settings.int("DAILY_LIMIT", 400),
@@ -348,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
                 "errors": c(f"SELECT COUNT(*) c FROM items WHERE durum='Hata' AND {aktif}"),
                 "vade": vade_n,
                 "warnings": c(f"SELECT COUNT(*) c FROM items WHERE seviye IN ('KRITIK','ENGEL') AND {aktif}"),
+                "unmatched": c(f"SELECT COUNT(*) c FROM items WHERE tur='TAHAKKUK' AND seviye IN ('KRITIK','ENGEL') AND {aktif}"),
+                "processed": c("SELECT COUNT(*) c FROM files"),
                 "zero": c("SELECT COUNT(*) c FROM items WHERE senaryo='SIFIR' AND tur='TAHAKKUK'"),
                 "sent": c("SELECT COUNT(*) c FROM history"),
                 "rehber": len(a.rehber.musteriler),
@@ -371,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
             rows = db.items(f"onay='BEKLE' AND {aktif}")
         elif view == "warnings":
             rows = db.items(f"seviye IN ('KRITIK','ENGEL') AND {aktif}")
+        elif view == "unmatched":
+            rows = db.items(f"tur='TAHAKKUK' AND seviye IN ('KRITIK','ENGEL') AND {aktif}")
         elif view == "zero":
             rows = db.items("senaryo='SIFIR' AND tur='TAHAKKUK'")
         elif view == "vade":
@@ -392,7 +507,14 @@ class Handler(BaseHTTPRequestHandler):
     def _detay(self, it: dict) -> dict:
         d = self._ozet(it)
         p = json.loads(it.get("parse_json") or "{}")
+        tel = ""
+        satir = it.get("musteri_satir")
+        if satir:
+            m = next((x for x in self.app.rehber.musteriler if x.satir == satir), None)
+            if m:
+                tel = m.telefon
         d.update({
+            "telefon": tel,
             "ana_vergi": it["ana_vergi"], "kalemler": p.get("kalemler", []), "toplam_pdf": p.get("toplam_pdf"),
             "donem_ham": p.get("donem_ham"), "dosya_parca": p.get("dosya", {}), "pdf_vkn": p.get("pdf_vkn"),
             "mail_konu": it["mail_konu"], "mail_metin": it["mail_metin"], "mail_html": it["mail_html"],

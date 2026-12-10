@@ -89,7 +89,7 @@ def olustur(p: ParseSonuc, firma_adi: str, tur: str = "TAHAKKUK", bugun: date | 
     toplam = p.toplam or "—"
     vade = fmt_date(p.vade) if p.vade else ""
     belge = BELGE_ETIKET.get(p.dosya.belge_turu, "Tahakkuk Fişi")
-    hitap = f"Sayın {firma_adi}," if firma_adi else "Sayın Mükellefimiz,"
+    hitap = f"Değerli İş Ortağımız Sayın {firma_adi}," if firma_adi else "Değerli İş Ortağımız,"
     odemeli = [k for k in p.kalemler if k.odenecek_d > 0]
 
     # ---------------- Konu ----------------
@@ -415,10 +415,10 @@ SABLONLAR = [
             "03.12.2026 tarihli Resmî Gazete'de yayımlanan Tebliğ ile vadesi 30.11.2026 (dahil) itibarıyla dolmuş "
             "vergi borçlarının yıllık %18 faizle 36, 48, 60 veya 72 aya kadar taksitlendirilmesine imkân tanınmıştır. "
             "(10 milyon TL'ye kadar olan borçlarda teminat aranmamaktadır.)\n\n"
-            "Düzenlemeden yararlanmak istemeniz halinde, başvuruların zamanında tamamlanabilmesi için en geç "
+            "Düzenlemeden yararlanmak istemeniz halinde, başvuruların zamanında ve eksiksiz tamamlanabilmesi için en geç "
             "29 Ocak 2027 tarihine kadar büromuza bilgi vermenizi rica ederiz.\n\n"
             "Detaylı açıklamaların yer aldığı 2026/096 sayılı sirkülerimiz PDF olarak ektedir. "
-            "Sorularınız için bizimle iletişime geçebilirsiniz.\n\n"
+            "Size özel değerlendirme ve her türlü sorunuz için ekibimizle her zaman iletişime geçebilirsiniz.\n\n"
             "Saygılarımızla,\n"
             "Orion Denetim Mali Müşavirlik\n"
             "(216) 450 40 40 | info@oriondenetim.com.tr"
@@ -449,6 +449,8 @@ _VERGI_ADLARI = {
     "GECICI": ("Geçici Vergi", "Geçici Vergi"),
     "KURUMLAR": ("Kurumlar Vergisi", "Kurumlar Vergisi"),
     "GELIR": ("Gelir Vergisi", "Yıllık Gelir Vergisi"),
+    "TURIZM": ("Turizm Payı", "Turizm Payı / Konaklama Vergisi"),
+    "GEKAP": ("GEKAP", "Geri Kazanım Katılım Payı (GEKAP)"),
 }
 
 

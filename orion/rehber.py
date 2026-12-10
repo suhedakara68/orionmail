@@ -34,6 +34,7 @@ _HEADER_KEYS = {
     "ana_mail": ["ANA MAIL", "ANA E-POSTA", "ANA EPOSTA"],
     "cc": ["CC"],
     "not_": ["HITAP", "NOT"],
+    "telefon": ["TELEFON", "WHATSAPP", "CEP", "TEL"],
     "durum": ["DURUM"],
     "kontrol": ["KONTROL"],
 }
@@ -55,6 +56,7 @@ class Musteri:
     cc_ham: str
     not_: str
     durum: str
+    telefon: str = ""
     cc: list[str] = field(default_factory=list)
     cc_bozuk: list[str] = field(default_factory=list)
     vkn_sayi_saklanmis: bool = False
@@ -183,6 +185,7 @@ class Rehber:
                     ana_mail=str(cell(row, "ana_mail") or "").strip(),
                     cc_ham=str(cell(row, "cc") or "").strip(),
                     not_=str(cell(row, "not_") or "").strip(),
+                    telefon=str(cell(row, "telefon") or "").strip(),
                     durum=str(cell(row, "durum") or "Aktif").strip() or "Aktif",
                     vkn_sayi_saklanmis=sayi,
                 )
@@ -246,6 +249,8 @@ class Rehber:
                 yaz("cc", str(veri["cc"] or "").strip())
             if "not_" in veri:
                 yaz("not_", str(veri["not_"] or "").strip())
+            if "telefon" in veri:
+                yaz("telefon", re.sub(r"\s+", "", str(veri["telefon"] or "")).strip(), metin_format=True)
             if "durum" in veri and str(veri["durum"]).strip():
                 yaz("durum", str(veri["durum"]).strip())
 
@@ -308,6 +313,7 @@ class Rehber:
             yaz("ana_mail", ana_mail)
             yaz("cc", cc_str)
             yaz("not_", not_str)
+            yaz("telefon", re.sub(r"\s+", "", str(veri.get("telefon") or "")).strip(), metin_format=True)
             yaz("durum", durum_str)
             yaz("kontrol", kontrol_str)
 

@@ -23,7 +23,8 @@ class Watcher:
     def __init__(self, db: DB, processor: Processor) -> None:
         self.db = db
         self.processor = processor
-        self.dir = settings.path("WATCH_DIR")
+        self.dirs = settings.watch_dirs()
+        self.dir = self.dirs[0]
         self.recursive = settings.bool("WATCH_RECURSIVE")
         self.interval = max(1, settings.int("WATCH_INTERVAL_SECONDS", 2))
         self._bekleyen: dict[str, tuple[int, float]] = {}
@@ -32,10 +33,15 @@ class Watcher:
         self.hata: str = ""
 
     def _pdfler(self) -> list[Path]:
-        if not self.dir.exists():
-            self.dir.mkdir(parents=True, exist_ok=True)
-        it = self.dir.rglob("*") if self.recursive else self.dir.glob("*")
-        return [p for p in it if p.is_file() and p.suffix.lower() == ".pdf" and not p.name.startswith("~$")]
+        self.dirs = settings.watch_dirs()
+        self.dir = self.dirs[0]
+        out: list[Path] = []
+        for d in self.dirs:
+            if not d.exists():
+                d.mkdir(parents=True, exist_ok=True)
+            it = d.rglob("*") if self.recursive else d.glob("*")
+            out.extend(p for p in it if p.is_file() and p.suffix.lower() == ".pdf" and not p.name.startswith("~$"))
+        return out
 
     def tara(self, hemen: bool = False) -> int:
         """Klasörü tarar; yeni/değişmiş PDF'leri işler. İşlenen dosya sayısını döner."""
