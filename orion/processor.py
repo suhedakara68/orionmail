@@ -173,17 +173,20 @@ class Processor:
             if vkn:
                 u.append(_u("ENGEL", f"VKN {vkn} rehberde bulunamadı"))
             kk = self.rehber.bul_klasor(p.dosya.klasor_adi) or self.rehber.bul_kisa_kod(p.dosya.kisa_ad)
-            if not kk and p.konu == "SGK" and p.pdf_unvan:
-                kk = self.rehber.bul_unvan(p.pdf_unvan, p.dosya.kisa_ad)
+            if not kk and p.pdf_unvan:
+                kk = self.rehber.bul_unvan(p.pdf_unvan, p.dosya.kisa_ad, esik=0.62 if p.konu == "SGK" else 0.72)
             if kk:
                 m = kk[0]
-                sgk_ok = (
-                    p.konu == "SGK"
-                    and bool(p.pdf_unvan)
+                unvan_ok = (
+                    bool(p.pdf_unvan)
                     and unvan_benzerligi(m.firma, p.pdf_unvan) >= settings.float("UNVAN_ESIK", 0.5)
                 )
+                sgk_ok = p.konu == "SGK" and unvan_ok
+                tckn_ve_isim_ok = bool(vkn) and len(vkn) == 11 and len(m.vkn) == 10 and unvan_ok
                 if sgk_ok:
-                    u.append(_u("BILGI", f"SGK fişi kısa kod ({m.kisa_kod}) ve PDF unvanı ile eşleşti"))
+                    u.append(_u("BILGI", f"SGK fişi kısa kod/isim ({m.kisa_kod}) ve PDF unvanı ile eşleşti"))
+                elif tckn_ve_isim_ok:
+                    u.append(_u("BILGI", f"TCKN ({vkn}) – isim/unvan üzerinden rehberdeki VKN ({m.vkn}) ile eşleşti"))
                 else:
                     if not vkn and p.konu == "SGK":
                         u.append(_u("KRITIK", "VKN/TCKN bulunamadı (klasör adı, dosya adı ve PDF)"))
@@ -255,7 +258,8 @@ class Processor:
         # ---- Mükerrer ----
         konu = p.konu or ""
         donem = p.donem_metni
-        dup_key = f"{tur}|{vkn}|{konu}|{donem}|{p.toplam}"
+        vkn_etkin = vkn or (m.vkn if m else "")
+        dup_key = f"{tur}|{vkn_etkin}|{konu}|{donem}|{p.toplam}"
         onceki = self.db.daha_once_gonderildi(dup_key, sha if tur == "TAHAKKUK" else "")
         if onceki and onceki.get("item_id") != item_id:
             u.append(_u("KRITIK", f"MÜKERRER: Bu tahakkuk {onceki['zaman'][:16].replace('T', ' ')} tarihinde "
@@ -278,7 +282,7 @@ class Processor:
         kalem_ozet = " | ".join(f"{k.kod} {k.tur}: {k.odenecek}" + (f" ({k.vade})" if k.vade else "")
                                 for k in p.kalemler)
         return {
-            "vkn": vkn,
+            "vkn": vkn_etkin,
             "firma_adi": m.firma if m else "",
             "pdf_unvan": p.pdf_unvan,
             "konu": konu,

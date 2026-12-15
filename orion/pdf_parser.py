@@ -206,8 +206,8 @@ def _belge_turu_bul(folded: str) -> str:
 def _konu_bul(folded: str) -> str:
     for k, norm in (
         ("KDV2", "KDV2"), ("KDV1", "KDV"), ("KDV", "KDV"),
-        ("MUHSGK", "MUH"), ("MUHTASAR", "MUH"), ("MUH", "MUH"),
-        ("SGK", "SGK"), ("DAMGA", "DAMGA"), ("GECICI", "GECICI"),
+        ("MUHSGK", "MUH"), ("SGK", "SGK"), ("MUHTASAR", "MUH"), ("MUH", "MUH"),
+        ("DAMGA", "DAMGA"), ("GECICI", "GECICI"),
         ("KURUMLAR", "KURUMLAR"), ("GELIR", "GELIR"),
         ("TURIZM", "TURIZM"), ("KONAKLAMA", "TURIZM"), ("GEKAP", "GEKAP"),
     ):
@@ -607,6 +607,10 @@ def _temiz_deger(orig: str, folded: str) -> str:
 def parse_metin(text: str, sonuc: ParseSonuc) -> None:
     f = fold(text)
     assert len(f) == len(text)
+
+    if re.search(r"SOSYAL\s+GUVENLIK\s+KURUMU|SIGORTA\s+PRIMLERI\s+GENEL", f):
+        if not sonuc.dosya.konu or sonuc.dosya.konu == "MUH":
+            sonuc.dosya.konu = "SGK"
 
     # --- VKN ---
     m = _VKN_LABEL.search(f)
