@@ -386,8 +386,13 @@ def run_tests() -> None:
 
         # 12) Gmail tarzı dinamik şablon + çoklu mükellefe eksiz hatırlatma oluşturma ve gönderme testi
         from orion import composer
+        from orion.pdf_parser import parse_text_for_test
         sb_evrak = composer.sablon_doldur("EVRAK_FATURA", "ARSLAN UZUN (SMM)", donem="ARALIK 2026")
-        assert "Evrak, Fatura ve Banka Ekstreleri Talebi" in sb_evrak["konu"]
+        assert "Evrak ve Fatura Talebi" in sb_evrak["konu"]
+        p_hs = parse_text_for_test("1234567890_MUH_KASIM_THK_TEST.pdf", "0003 - STOPAJ 1.000,00 1.000,00 0,00 1.000,00 26/12/2026\nTOPLAM 1.000,00\n")
+        assert p_hs.vade == "2026-12-28", f"Cumartesi vade Pazartesi olmali: {p_hs.vade}"
+        p_pz = parse_text_for_test("1234567890_MUH_KASIM_THK_TEST.pdf", "0003 - STOPAJ 1.000,00 1.000,00 0,00 1.000,00 27/12/2026\nTOPLAM 1.000,00\n")
+        assert p_pz.vade == "2026-12-28", f"Pazar vade Pazartesi olmali: {p_pz.vade}"
         sb_muh = composer.sablon_doldur("MUHTASAR_SGK", "PİKSORA TASARIM", donem="KASIM 2026", tutar="8.500,00", vade="2026-12-26")
         assert "Muhtasar ve SGK Prim" in sb_muh["konu"] and "8.500,00 TL" in sb_muh["metin"]
 

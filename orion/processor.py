@@ -20,7 +20,7 @@ from . import composer
 from .config import settings
 from .db import DB
 from .pdf_parser import (
-    ParseSonuc, parse_pdf, parse_yol, pdf_metni, tahakkuk_disi_mi, KONU_BEKLENEN_KOD,
+    ParseSonuc, parse_pdf, parse_yol, pdf_metni, tahakkuk_disi_mi, KONU_BEKLENEN_KOD, _sonlandir,
 )
 from .rehber import Rehber, Musteri, unvan_benzerligi, kisa_kod_uyumu
 from .utils import sha256_file, parse_money, fmt_money, now_iso, fold
@@ -323,6 +323,7 @@ class Processor:
                     else:
                         if it.get("parse_json"):
                             p = ParseSonuc.from_dict(json.loads(it["parse_json"]))
+                            _sonlandir(p)
                         elif it.get("tur") == "TAHAKKUK" and it.get("kaynak_yol") and Path(it["kaynak_yol"]).exists():
                             p = parse_pdf(Path(it["kaynak_yol"]), watch_dir=settings.path("WATCH_DIR"))
                         else:

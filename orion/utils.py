@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import hashlib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -92,6 +92,17 @@ def fmt_date(d: date | str | None) -> str:
         except ValueError:
             return d
     return d.strftime("%d.%m.%Y")
+
+
+def ilk_is_gunu(d: date | None) -> date | None:
+    """Tarih hafta sonuna (Cumartesi/Pazar) denk geliyorsa sonraki ilk iş gününe (Pazartesi) alır."""
+    if d is None:
+        return None
+    if d.weekday() == 5:
+        return d + timedelta(days=2)
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
 
 
 def now_iso() -> str:

@@ -25,10 +25,11 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field, asdict
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from .utils import (fold, parse_money, parse_date, MONEY_RE, DATE_RE, ay_no, ay_adi, fmt_money)
+from .utils import (fold, parse_money, parse_date, ilk_is_gunu, MONEY_RE, DATE_RE, ay_no, ay_adi, fmt_money)
 
 # ----------------------------------------------------------------------------
 # Bilinen vergi kodları (GİB vergi kodu listesi). Etiket PDF'te yazan addan
@@ -682,7 +683,7 @@ def parse_metin(text: str, sonuc: ParseSonuc) -> None:
         if "VERGILENDIRME" in ad_f or "TOPLAM" in ad_f:
             continue
         paralar = re.findall(MONEY_RE, m.group(3))
-        vade = parse_date(m.group(4)) if m.group(4) else None
+        vade = ilk_is_gunu(parse_date(m.group(4))) if m.group(4) else None
         # Sütun eşlemesi: sağdan sola -> ödenecek, mahsup, tahakkuk, matrah
         matrah = tahakkuk = mahsup = ""
         odenecek = paralar[-1]
@@ -718,7 +719,7 @@ def parse_metin(text: str, sonuc: ParseSonuc) -> None:
     if not any(k.vade for k in sonuc.kalemler):
         m = re.search(rf"VADE(?:SI)?\s*:?\s*({DATE_RE})", f)
         if m:
-            v = parse_date(m.group(1))
+            v = ilk_is_gunu(parse_date(m.group(1)))
             if v:
                 for k in sonuc.kalemler:
                     k.vade = v.isoformat()
@@ -728,6 +729,21 @@ def parse_metin(text: str, sonuc: ParseSonuc) -> None:
 
 def _sonlandir(s: ParseSonuc) -> None:
     """Toplam ve ilgili vadeyi belirler, ara hesap satırlarını ayıklar ve tutarlılık kontrolü yapar."""
+    for k in s.kalemler:
+        if k.vade:
+            try:
+                duz = ilk_is_gunu(date.fromisoformat(k.vade))
+                if duz:
+                    k.vade = duz.isoformat()
+            except ValueError:
+                pass
+    if s.vade:
+        try:
+            duz = ilk_is_gunu(date.fromisoformat(s.vade))
+            if duz:
+                s.vade = duz.isoformat()
+        except ValueError:
+            pass
     pdf_top = parse_money(s.toplam_pdf)
     # Aynı vergi kodunda hem 'HESAPLANAN KDV / MATRAHI' ara satırı hem de 'ÖDENMESİ GEREKEN' net satırı varsa ara satırı çıkar
     if len(s.kalemler) > 1:
