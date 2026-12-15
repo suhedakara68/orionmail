@@ -32,9 +32,10 @@ def logging_kur() -> None:
                                                   backupCount=5, encoding="utf-8")
         fh.setFormatter(fmt)
         root.addHandler(fh)
-        sh = logging.StreamHandler()
-        sh.setFormatter(fmt)
-        root.addHandler(sh)
+        if getattr(__import__("sys"), "stderr", None) is not None:
+            sh = logging.StreamHandler()
+            sh.setFormatter(fmt)
+            root.addHandler(sh)
 
 
 def lan_ip() -> str:

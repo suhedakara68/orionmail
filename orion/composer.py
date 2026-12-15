@@ -367,16 +367,17 @@ SABLONLAR = [
     },
     {
         "kod": "EVRAK_FATURA",
-        "etiket": "Aylık Evrak / Fatura / Ekstre Talep Maili",
+        "etiket": "Aylık Evrak / Fatura Talep Maili",
         "konu_kisa": "EVRAK",
-        "konu": "{firma} – {donem} Ayı Evrak, Fatura ve Banka Ekstreleri Talebi",
+        "konu": "{firma} – {donem} Ayı Evrak ve Fatura Talebi",
         "metin": (
             "Sayın {firma},\n\n"
             "{donem} dönemine ait beyannamelerinizin sağlıklı ve süresinde hazırlanabilmesi için;\n"
-            "  • Alış / gider faturaları ve fişlerinizi,\n"
-            "  • Banka hesap hareketleri ve POS ekstrelerinizi,\n"
-            "  • Varsa personel puantaj / istirahat / giriş-çıkış bilgilerinizi\n"
-            "en kısa sürede ofisimize iletmenizi rica ederiz.\n\n"
+            "  • Alış / gider faturaları ve fişlerinizi\n"
+            "en geç ayın 20'sine kadar ofisimize iletmenizi rica ederiz.\n\n"
+            "Beyanname süreçlerimizde aksama yaşanmaması adına, ayın 20'sine kadar evrakları tarafımıza "
+            "ulaşmayan mükelleflerimizin beyannamelerinin boş olarak gönderileceğini hatırlatır, "
+            "anlayışınız için teşekkür ederiz.\n\n"
             "Bilgilerinize sunar, iyi çalışmalar dileriz.{imza_blok}"
         ),
     },

@@ -47,6 +47,8 @@ VERGI_KODLARI = {
     "0032": ("GECICI", "Gelir Geçici Vergi"),
     "0033": ("GECICI", "Kurumlar Geçici Vergi"),
     "0059": ("TURIZM", "Konaklama Vergisi"),
+    "0068": ("TURIZM", "Turizm Payı (%95)"),
+    "1014": ("TURIZM", "Turizm Payı Bütçe Geliri (%5)"),
     "4071": ("TURIZM", "Turizm Payı"),
     "9095": ("GEKAP", "Geri Kazanım Katılım Payı (GEKAP)"),
 }
@@ -67,7 +69,7 @@ KONU_ETIKET = {
 }
 
 BELGE_ETIKET = {"BYN": "Beyanname", "TAH": "Tahakkuk Fişi", "THK": "Tahakkuk Fişi",
-                "BLD": "Bildirim", "HZM": "Hizmet Listesi"}
+                "BLD": "Bildirim", "HZM": "Hizmet Listesi", "DEK": "Dekont / Makbuz"}
 
 
 @dataclass
@@ -188,14 +190,16 @@ _GENEL_PDF_ADLARI = {
 
 def _belge_turu_bul(folded: str) -> str:
     toks = [t for t in re.split(r"[^A-Z0-9]+", folded) if t]
-    if any(t in ("THK", "TAH", "TAHAKKUK", "TAHAKKUKFISI") for t in toks):
+    if any(t in ("THK", "TAH", "TAHAKKUK", "TAHAKKUKU", "TAHAKKUKFIS", "TAHAKKUKFISI") for t in toks):
         return "THK"
     if any(t in ("BYN", "BEYANNAME", "BEYANNAMESI") for t in toks):
         return "BYN"
-    if any(t in ("HZM", "HIZMET", "HIZMETLISTESI") for t in toks):
+    if any(t in ("HZM", "HIZMET", "HIZMETFIS", "HIZMETLISTESI", "PUSULA", "PUSULASI", "BORDRO") for t in toks):
         return "HZM"
-    if any(t in ("BLD", "BILDIRIM") for t in toks):
+    if any(t in ("BLD", "BILDIRIM", "BILDIRIMI") for t in toks):
         return "BLD"
+    if any(t in ("DEKONT", "DEKONTU", "MAKBUZ", "MAKBUZU", "EKSTRE", "EKSTRESI") for t in toks):
+        return "DEK"
     return ""
 
 
@@ -216,6 +220,8 @@ def parse_dosya_adi(filename: str) -> DosyaAdi:
     """Hem tekil PDF dosya adını hem de tekil klasör adını ayrıştırır."""
     fname = str(filename).strip()
     stem = fname[:-4] if fname.lower().endswith(".pdf") else fname
+    stem = re.sub(r"\s*\(\d+\)\s*$", "", stem).strip()
+    stem = re.sub(r"\.pdf(?=[_.\s-])", "", stem, flags=re.I)
     parts = [p for p in re.split(r"[_]+", stem) if p]
     r = DosyaAdi()
     f_all = fold(stem)
@@ -273,19 +279,21 @@ def parse_dosya_adi(filename: str) -> DosyaAdi:
             r.donem, r.donem_ay = tok, ay_no(tok)
             break
 
-    # VKN'li kısa klasör adı (ör. '0050522168_ARSLANUZUN' veya '0050522168 - ARSLAN UZUN') ise kısa adı çıkar
-    if r.vkn:
-        atla = {
-            r.konu, r.donem, r.belge_turu, "KDV", "KDV1", "KDV2", "MUH", "MUHSGK", "MUHTASAR",
-            "SGK", "DAMGA", "GECICI", "KURUMLAR", "GELIR", "THK", "TAH", "TAHAKKUK",
-            "BYN", "BEYANNAME", "BLD", "HZM", "FISI", "FIS",
-        }
-        kalan = [
-            t for t in re.split(r"[^A-Z0-9]+", f_all)
-            if t and not t.isdigit() and t not in atla and not (len(t) >= 4 and ay_no(t))
-        ]
-        if kalan:
-            r.kisa_ad = "".join(kalan)
+    # VKN'li veya VKN'siz klasör/dosya adından kısa adı çıkar
+    atla = {
+        r.konu, r.donem, r.belge_turu, "KDV", "KDV1", "KDV2", "MUH", "MUHSGK", "MUHTASAR",
+        "SGK", "DAMGA", "GECICI", "KURUMLAR", "GELIR", "TURIZM", "KONAKLAMA", "GEKAP",
+        "VERGI", "VERGISI", "PAYI", "TEVKIFAT", "TEVKIFATI",
+        "THK", "TAH", "TAHAKKUK", "TAHAKKUKU", "BYN", "BEYANNAME", "BEYANNAMESI",
+        "BLD", "HZM", "HIZMET", "HIZMETFIS", "PUSULA", "PUSULASI", "UCRET", "HESAP",
+        "FISI", "FIS", "AYLIK", "XML", "PDF",
+    }
+    kalan = [
+        t for t in re.split(r"[^A-Z0-9]+", f_all)
+        if t and not t.isdigit() and t not in atla and not (len(t) >= 4 and ay_no(t))
+    ]
+    if kalan and not (len(kalan) == 1 and kalan[0] in _GENEL_PDF_ADLARI):
+        r.kisa_ad = "".join(kalan)
     return r
 
 
@@ -332,9 +340,9 @@ def parse_yol(path: Path, watch_dir: Path | None = None) -> DosyaAdi:
     dosya_vkn = df.vkn
     vkn = klasor_vkn or dosya_vkn
 
-    konu = df.konu or next((kp.konu for _, kp in kp_list if kp.konu), "")
-    donem_ay = df.donem_ay or next((kp.donem_ay for _, kp in kp_list if kp.donem_ay), None)
-    donem = df.donem if df.donem_ay else (next((kp.donem for _, kp in kp_list if kp.donem), "") or df.donem)
+    konu = df.konu or next((kp.konu for _, kp in kp_list if kp.konu and (kp.standart or not kp.kisa_ad)), "")
+    donem_ay = df.donem_ay or next((kp.donem_ay for _, kp in kp_list if kp.donem_ay and (kp.standart or not kp.kisa_ad)), None)
+    donem = df.donem if df.donem_ay else (next((kp.donem for _, kp in kp_list if kp.donem and kp.donem_ay and (kp.standart or not kp.kisa_ad)), "") or df.donem)
     donem_yil = df.donem_yil or next((kp.donem_yil for _, kp in kp_list if kp.donem_yil), None)
     belge_turu = df.belge_turu or next((kp.belge_turu for _, kp in kp_list if kp.belge_turu), "")
     kisa_ad = df.kisa_ad if df.standart else (next((kp.kisa_ad for _, kp in kp_list if kp.kisa_ad), "") or df.kisa_ad)
@@ -398,29 +406,141 @@ def gorunen_ek_adi(path: Path, d: DosyaAdi) -> str:
 
 def tahakkuk_disi_mi(d: DosyaAdi, pdf_text: str = "") -> tuple[bool, str]:
     """
-    Klasörde THK (Tahakkuk Fişi) yanında BYN (Beyanname) veya HZM (SGK Hizmet Listesi)
-    PDF'leri de varsa, tahakkuk olmayan belgeleri tespit eder.
+    Klasörde THK (Tahakkuk Fişi) yanında BYN (Beyanname), HZM (SGK Hizmet Listesi),
+    Ücret Pusulası veya Dekont/Makbuz PDF'leri de varsa, tahakkuk olmayan belgeleri tespit eder.
     """
     f = fold(pdf_text)
     icinde_tahakkuk_var = bool(
-        re.search(r"TAHAKKUK\s*FISI|ODENECEK\s*OLAN|MAHSUP\s*EDILEN", f)
+        re.search(r"TAHAKKUK\s*FISI|ODENECEK\s*OLAN|MAHSUP\s*EDILEN|ODENECEK\s*NET\s*TUTAR", f)
     )
-    # 1) Dosyanın kendi adında açıkça BYN / HZM / BLD yazıyorsa ve metni tahakkuk fişi değilse atla
-    if d.dosya_belge_turu in ("BYN", "HZM", "BLD") and not icinde_tahakkuk_var:
+    if re.search(r"SIGORTALI\s+HIZMET\s+LISTESI|UCRET\s+HESAP\s+PUSULASI", f) and not icinde_tahakkuk_var:
+        return True, "Hizmet Listesi / Ücret Pusulası atlandı – maillere yalnızca THK (Tahakkuk Fişi) eklenir"
+    ilk_satirlar = "\n".join(f.splitlines()[:5])
+    if re.search(r"BEYANNAMESI\b", ilk_satirlar) and not icinde_tahakkuk_var:
+        return True, "Beyanname atlandı – maillere yalnızca THK (Tahakkuk Fişi) eklenir"
+    if re.search(r"\b(?:DEKONT|DEKONTU|HAVALE|EFT\s+ISLEMI)\b", f) and not icinde_tahakkuk_var:
+        return True, "Dekont / Makbuz atlandı – maillere yalnızca THK (Tahakkuk Fişi) eklenir"
+    # 1) Dosyanın kendi adında açıkça BYN / HZM / BLD / DEK yazıyorsa ve metni tahakkuk fişi değilse atla
+    if d.dosya_belge_turu in ("BYN", "HZM", "BLD", "DEK") and not icinde_tahakkuk_var:
         etiket = BELGE_ETIKET.get(d.dosya_belge_turu, d.dosya_belge_turu)
         return True, f"{etiket} ({d.dosya_belge_turu}) atlandı – maillere yalnızca THK (Tahakkuk Fişi) eklenir"
-    # 2) Klasör adında BYN/HZM yazıyorsa, dosya adında THK yoksa ve metni tahakkuk fişi değilse atla
-    if d.belge_turu in ("BYN", "HZM", "BLD") and d.dosya_belge_turu != "THK" and not icinde_tahakkuk_var:
+    # 2) Klasör adında BYN/HZM/BLD/DEK yazıyorsa, dosya adında THK yoksa ve metni tahakkuk fişi değilse atla
+    if d.belge_turu in ("BYN", "HZM", "BLD", "DEK") and d.dosya_belge_turu != "THK" and not icinde_tahakkuk_var:
         etiket = BELGE_ETIKET.get(d.belge_turu, d.belge_turu)
         return True, f"{etiket} klasörü atlandı – maillere yalnızca THK (Tahakkuk Fişi) eklenir"
     return False, ""
 
 
 # ============================================================================
-# 2) PDF METNİ
+# 2) PDF METNİ (+ Görsel/Taranmış PDF için Windows Yerleşik OCR)
 # ============================================================================
-def pdf_metni(path: Path) -> str:
-    """Metin tabanlı PDF'ten metin çıkarır. pdfplumber -> PyMuPDF sırasıyla dener."""
+_WIN_OCR_PS1 = r"""
+param([string]$ImgPath)
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function Await($WinRtTask, $ResultType) {
+    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+    $netTask = $asTask.Invoke($null, @($WinRtTask))
+    $netTask.Wait(-1) | Out-Null
+    return $netTask.Result
+}
+[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics,ContentType=WindowsRuntime] | Out-Null
+[Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime] | Out-Null
+
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($ImgPath)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+
+$lang = New-Object Windows.Globalization.Language("tr-TR")
+if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lang)) {
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+} else {
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+}
+$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+$stream.Dispose()
+
+$words = @()
+foreach ($line in $result.Lines) {
+    foreach ($w in $line.Words) {
+        $r = $w.BoundingRect
+        $words += [pscustomobject]@{
+            Text = $w.Text
+            X = $r.X
+            Y = $r.Y + ($r.Height / 2.0)
+            H = $r.Height
+        }
+    }
+}
+$sorted = $words | Sort-Object Y, X
+$rows = New-Object System.Collections.ArrayList
+foreach ($w in $sorted) {
+    $placed = $false
+    for ($i = $rows.Count - 1; $i -ge [Math]::Max(0, $rows.Count - 4); $i--) {
+        $row = $rows[$i]
+        $tol = [Math]::Max(10.0, [Math]::Min($row.AvgH, $w.H) * 0.55)
+        if ([Math]::Abs($w.Y - $row.AvgY) -le $tol) {
+            $n = $row.Items.Count
+            $row.AvgY = (($row.AvgY * $n) + $w.Y) / ($n + 1)
+            $row.AvgH = (($row.AvgH * $n) + $w.H) / ($n + 1)
+            [void]$row.Items.Add($w)
+            $placed = $true
+            break
+        }
+    }
+    if (-not $placed) {
+        $list = New-Object System.Collections.ArrayList
+        [void]$list.Add($w)
+        [void]$rows.Add([pscustomobject]@{ AvgY = $w.Y; AvgH = $w.H; Items = $list })
+    }
+}
+foreach ($row in ($rows | Sort-Object AvgY)) {
+    $lineText = (($row.Items | Sort-Object X) | ForEach-Object { $_.Text }) -join ' '
+    Write-Output $lineText
+}
+"""
+
+
+def _windows_ocr_pdf(path: Path) -> str:
+    """Metin katmanı olmayan (görsel/print-to-image) PDF'leri pypdfium2 + Windows.Media.Ocr ile okur."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import subprocess
+        import tempfile
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(str(path))
+        sayfa_sayisi = min(len(doc), 2)
+        if sayfa_sayisi == 0:
+            return ""
+        cikti: list[str] = []
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        with tempfile.TemporaryDirectory() as td:
+            ps_path = Path(td) / "win_ocr.ps1"
+            ps_path.write_text(_WIN_OCR_PS1, encoding="utf-8-sig")
+            for idx in range(sayfa_sayisi):
+                img_path = Path(td) / f"p_{idx}.png"
+                doc[idx].render(scale=3.0).to_pil().save(str(img_path))
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_path), str(img_path)],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=25, creationflags=no_win,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    cikti.append(proc.stdout.strip())
+        return "\n".join(cikti)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def pdf_metni(path: Path, ocr: bool = True) -> str:
+    """Metin tabanlı PDF'ten metin çıkarır; metin boşsa opsiyonel olarak Windows OCR dener."""
     errors = []
     try:
         import pdfplumber
@@ -440,6 +560,10 @@ def pdf_metni(path: Path) -> str:
         pass
     except Exception as e:  # noqa: BLE001
         errors.append(f"pymupdf: {e}")
+    if ocr:
+        ocr_text = _windows_ocr_pdf(path)
+        if ocr_text.strip():
+            return ocr_text
     if errors:
         raise RuntimeError("; ".join(errors))
     return ""
@@ -447,22 +571,23 @@ def pdf_metni(path: Path) -> str:
 
 # Etiket kalıpları (fold edilmiş metin üzerinde)
 _VKN_LABEL = re.compile(
-    r"(?:VERGI\s*KIMLIK\s*(?:NUMARASI|NO)|T\.?\s*C\.?\s*KIMLIK\s*(?:NUMARASI|NO)|VKN\s*(?:/\s*TCKN)?|TCKN)"
+    r"(?:VERGI\s*KI[MN]LIK(?:\s*(?:NUMARASI|NO))?|T\.?\s*C\.?\s*KI[MN]LIK(?:\s*(?:NUMARASI|NO))?|VKN\s*(?:/\s*TCKN)?|TCKN)"
     r"[^\d\n]{0,40}\n?[^\d\n]{0,10}(\d{10,11})(?!\d)")
-_UNVAN_LABEL = re.compile(r"(?:ADI\s*SOYADI\s*/\s*UNVANI|SOYADI\s*\(\s*UNVANI\s*\))\s*:?[ \t]*(.*)")
+_UNVAN_LABEL = re.compile(r"(?:ADI\s*SOYADI\s*/\s*UNVANI|SOYADI\s*\(?\s*UNVANI\s*\)?|^[ \t]*UNVANI)\s*:?[ \t]*(.*)", re.M)
 # "ADI" etiketi satır başında aranır (ADI SOYADI, SOYADI, "KODU / ADI", "DAİRESİ ADI" ile karışmasın)
 _ADI_LABEL = re.compile(r"^[ \t]*ADI(?!\s*SOYADI)\s*:?[ \t]+(.*)", re.M)
 _ANA_VERGI = re.compile(r"(?:ANA\s*VERGI\s*(?:KODU)?\s*(?:/\s*ADI)?|VERGI\s*TURU)\s*:?\s*(\d{4})\s*[-–]?\s*([^\n]*)")
-_DONEM = re.compile(r"(?:VERGILENDIRME\s*DONEMI|^[ \t]*DONEM)\s*:?[ \t]*([^\n]*)", re.M)
+_DONEM = re.compile(r"(?:VERGILENDI[A-Z]{2,6}(?:\s*DONE[A-Z]{1,4})?|AIT\s*OLDUGU\s*YIL\s*/\s*AY|^[ \t]*DONEM)\s*:?[ \t]*([^\n]*)", re.M)
 _KALEM = re.compile(
     rf"^[ \t]*(\d{{4}})(?:[ \t]*[-–][ \t]*|[ \t]+)([^\n]*?)((?:[ \t]+(?:{MONEY_RE}|-))*[ \t]*(?:{MONEY_RE}))"
     rf"(?:[ \t]+({DATE_RE}))?[ \t]*$", re.M)
 _TOPLAM = re.compile(rf"^[ \t]*(?:GENEL[ \t]+)?TOPLAM\b([^\n]*)$", re.M)
+_SGK_NET = re.compile(rf"^[ \t]*ODENECEK\s+NET\s+TUTAR\s*:?[ \t]*({MONEY_RE})", re.M)
 
 # Ünvan/ad/dönem/vergi değerinden sonra aynı satıra karışabilecek başka etiketler
 _LABEL_KESICI = re.compile(
-    r"\s(?:ADI|VERGI\s*DAIRESI|VERGILENDIRME|ANA\s*VERGI|TAHAKKUK|BEYANNAME|DONEM|ONAY|"
-    r"VERGI\s*KIMLIK|T\.?C\.?\s*KIMLIK|TARIH|VADE(?:SI)?|FIS\s*NO)\b.*$")
+    r"\s(?:ADI|ADRES(?:I)?|VERGI\s*DAIRESI|VERGILENDIRME|ANA\s*VERGI|TAHAKKUK|BEYANNAME|DONEM|ONAY|"
+    r"VERGI\s*KI[MN]LIK|T\.?C\.?\s*KI[MN]LIK|TARIH|VADE(?:SI)?|FIS\s*NO)\b.*$")
 
 
 def _orijinal(orig: str, folded_match: re.Match, group: int) -> str:
@@ -474,6 +599,8 @@ def _orijinal(orig: str, folded_match: re.Match, group: int) -> str:
 def _temiz_deger(orig: str, folded: str) -> str:
     m = _LABEL_KESICI.search(folded)
     val = orig[: m.start()] if m else orig
+    val = re.sub(r"\s*20\d{6}[A-Z0-9]{6,}.*$", "", val, flags=re.I)
+    val = re.sub(r"(?:\s+[I1l|ı]{1,4}){3,}\s*$", "", val)
     return val.strip(" :\t-")
 
 
@@ -500,6 +627,14 @@ def parse_metin(text: str, sonuc: ParseSonuc) -> None:
             nxt = text[m.end():].lstrip("\n").split("\n", 1)[0]
             if nxt and not re.match(r"\s*ADI\b", fold(nxt)):
                 sonuc.soyadi_unvan = _temiz_deger(nxt, fold(nxt))
+        else:
+            # Çok satırlı ünvan devamını (ör. HİZMETLERİ TİCARET ANONİM ŞİRKETİ) ekle
+            kalan_satir = text[m.end():].lstrip("\r\n").split("\n", 1)[0]
+            kf = fold(kalan_satir).strip()
+            if kf and not re.match(r"^(?:ADI|VERGI|ANA\s*VERGI|SGM|SICIL|KABUL|ADRESI)\b", kf) and not re.search(r"\d{8,}", kf):
+                ek = _temiz_deger(kalan_satir, fold(kalan_satir))
+                if ek:
+                    sonuc.soyadi_unvan = f"{sonuc.soyadi_unvan} {ek}".strip()
     for m in _ADI_LABEL.finditer(f):
         val = _temiz_deger(_orijinal(text, m, 1), m.group(1))
         if val and not re.search(r"\d{4}", val):
@@ -517,10 +652,14 @@ def parse_metin(text: str, sonuc: ParseSonuc) -> None:
     if m:
         sonuc.donem_ham = _temiz_deger(_orijinal(text, m, 1), m.group(1))
         donem_f = _temiz_deger(m.group(1), m.group(1))
-        aylar = re.findall(r"(?<![\d/.-])(\d{1,2})\s*/\s*(\d{4})", donem_f)
-        if aylar:
-            sonuc.donem_ay_bas, sonuc.donem_yil = int(aylar[0][0]), int(aylar[0][1])
-            sonuc.donem_ay_bit = int(aylar[-1][0])
+        aylar_ym = re.findall(r"(?<![\d/.-])(20\d{2})\s*/\s*(\d{1,2})(?![\d/.-])", donem_f)
+        aylar_my = re.findall(r"(?<![\d/.-])(\d{1,2})\s*/\s*(20\d{2})(?![\d/.-])", donem_f)
+        if aylar_ym:
+            sonuc.donem_yil, sonuc.donem_ay_bas = int(aylar_ym[0][0]), int(aylar_ym[0][1])
+            sonuc.donem_ay_bit = int(aylar_ym[-1][1])
+        elif aylar_my:
+            sonuc.donem_ay_bas, sonuc.donem_yil = int(aylar_my[0][0]), int(aylar_my[0][1])
+            sonuc.donem_ay_bit = int(aylar_my[-1][0])
         else:
             y = re.search(r"(20\d{2})", donem_f)
             if y:
@@ -567,6 +706,9 @@ def parse_metin(text: str, sonuc: ParseSonuc) -> None:
         paralar = re.findall(MONEY_RE, m.group(1))
         if paralar:
             sonuc.toplam_pdf = paralar[-1]   # en sağdaki = ödenecek toplam
+    sgk_m = _SGK_NET.search(f)
+    if sgk_m:
+        sonuc.toplam_pdf = sgk_m.group(1)
 
     # --- Vade (tek başına "VADESİ" veya "VADE:" etiketi + tarih) ---
     if not any(k.vade for k in sonuc.kalemler):
@@ -597,7 +739,8 @@ def _sonlandir(s: ParseSonuc) -> None:
             s.hatalar.append(f"TOPLAM ({s.toplam_pdf}) ile kalem toplamı ({fmt_money(kalem_top)}) farklı")
     elif pdf_top is not None:
         s.toplam = fmt_money(pdf_top)
-        s.hatalar.append("Kalem satırları okunamadı; yalnızca TOPLAM satırı kullanıldı")
+        if s.konu != "SGK":
+            s.hatalar.append("Kalem satırları okunamadı; yalnızca TOPLAM satırı kullanıldı")
     # İlgili vade: ödenecek > 0 olan kalemlerin en erkeni, yoksa herhangi birinin en erkeni
     odemeli = sorted(k.vade for k in s.kalemler if k.vade and k.odenecek_d > 0)
     hepsi = sorted(k.vade for k in s.kalemler if k.vade)
@@ -610,15 +753,18 @@ def _sonlandir(s: ParseSonuc) -> None:
         s.hatalar.append("Birden fazla vade tarihi var; en erken vade esas alındı (bilgi)")
 
 
-def parse_pdf(path: Path, watch_dir: Path | None = None) -> ParseSonuc:
+def parse_pdf(path: Path, watch_dir: Path | None = None, metin: str | None = None) -> ParseSonuc:
     path = Path(path)
     dosya_bilgi = parse_yol(path, watch_dir=watch_dir)
     s = ParseSonuc(dosya_adi=gorunen_ek_adi(path, dosya_bilgi), dosya=dosya_bilgi)
-    try:
-        text = pdf_metni(path)
-    except Exception as e:  # noqa: BLE001
-        s.hatalar.append(f"PDF okunamadı: {e}")
-        text = ""
+    if metin is not None:
+        text = metin
+    else:
+        try:
+            text = pdf_metni(path)
+        except Exception as e:  # noqa: BLE001
+            s.hatalar.append(f"PDF okunamadı: {e}")
+            text = ""
     s.metin_uzunluk = len(text.strip())
     s.metin_okundu = s.metin_uzunluk > 20
     if not s.metin_okundu:

@@ -13,20 +13,44 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/app.css?v=4">
+  <link rel="stylesheet" href="/app.css?v=5">
 </head>
 <body>
-  <!-- PIN girişi (yalnızca telefondan / ağdan erişimde) -->
+  <!-- Şık Kullanıcı Adı & Şifre Giriş Ekranı -->
   <div id="login" class="login hidden">
-    <div class="login-card glass">
-      <img src="/icons/icon-192.png" alt="" class="login-icon">
-      <h1>OrionMail</h1>
-      <p class="muted">Devam etmek için ofis PIN kodunu girin.</p>
-      <form id="loginForm">
-        <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
-        <button class="btn primary block" type="submit">Giriş</button>
+    <div class="login-orb orb-1"></div>
+    <div class="login-orb orb-2"></div>
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="login-logo">O</div>
+        <div class="login-brand-text">
+          <span class="login-kicker">ORİON DENETİM MALİ MÜŞAVİRLİK</span>
+          <h1>OrionMail</h1>
+        </div>
+      </div>
+      <p class="login-sub">Kurumsal Mail &amp; Tahakkuk Takip Merkezi</p>
+      <form id="loginForm" class="login-form">
+        <label class="login-field">
+          <span>Kullanıcı Adı</span>
+          <div class="login-input-wrap">
+            <i data-icon="person"></i>
+            <input id="loginUser" type="text" autocomplete="username" placeholder="ör. admin veya izleyici" required>
+          </div>
+        </label>
+        <label class="login-field">
+          <span>Şifre</span>
+          <div class="login-input-wrap">
+            <i data-icon="lock"></i>
+            <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required>
+            <button type="button" class="login-eye" id="loginEye" title="Şifreyi Göster / Gizle">👁</button>
+          </div>
+        </label>
+        <p id="loginErr" class="err"></p>
+        <button class="login-submit" type="submit" id="loginSubmit">Giriş Yap</button>
       </form>
-      <p id="loginErr" class="err"></p>
+      <div class="login-foot">
+        🔒 İzleyici hesapları yalnızca gönderilmiş mailleri ayrıntılarıyla salt okunur görüntüler.
+      </div>
     </div>
   </div>
 
@@ -57,10 +81,18 @@
         <a data-view="processed"><i data-icon="check"></i><span>İşlenen Dosyalar</span><em data-count="processed"></em></a>
         <a data-view="zero"><i data-icon="zero"></i><span>Sıfır / İstisna</span><em data-count="zero"></em></a>
         <div class="nav-section">Müşteriler &amp; Kayıtlar</div>
+        <a data-view="summary"><i data-icon="chart"></i><span>Canlı Özet Rapor</span></a>
         <a data-view="rehber"><i data-icon="person"></i><span>Müşteriler &amp; Mailler</span><em data-count="rehber"></em></a>
         <a data-view="sent"><i data-icon="paperplane"></i><span>Gönderilmiş Mailler</span><em data-count="sent"></em></a>
       </nav>
       <div class="sidebar-foot">
+        <div id="userChip" class="user-chip hidden">
+          <div class="user-chip-info">
+            <b id="userChipName"></b>
+            <span id="userChipRole" class="small muted"></span>
+          </div>
+          <button class="btn small capsule" id="btnLogout" title="Oturumu kapat">Çıkış</button>
+        </div>
         <div id="modeBadge" class="mode-badge"></div>
         <div class="small muted" id="footInfo"></div>
       </div>
@@ -88,6 +120,7 @@
           <button class="btn capsule" id="btnRefresh" title="Yenile"><i data-icon="refresh"></i><span>Yenile</span></button>
           <button class="btn capsule" id="btnTest" title="Test Maili Gönder"><i data-icon="flask"></i><span>Test Maili</span></button>
           <button class="btn capsule" id="btnSmtp" title="Gönderen Mail ve Şifre Ayarları"><i data-icon="mail"></i><span>Mail Ayarı</span></button>
+          <button class="btn capsule" id="btnUsers" title="Giriş Kullanıcıları & İzleyici Hesapları"><i data-icon="person"></i><span>Kullanıcılar</span></button>
           <button class="btn primary" id="btnSend"><i data-icon="paperplane"></i><span>Onaylananları Gönder</span><b id="approvedCount" class="pill"></b></button>
         </div>
       </header>

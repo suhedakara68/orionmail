@@ -145,17 +145,22 @@ class Mailer:
     # ---------------- tekil gönderim ----------------
     def _gonder_tek(self, smtp: smtplib.SMTP, it: dict, test: bool, durum_etiket: str | None = None) -> None:
         msg, alicilar, ana, cc = self.mesaj_olustur(it, test)
-        smtp.send_message(msg, to_addrs=alicilar)
         etiket = durum_etiket or ("Test Gönderimi" if test else "Gönderildi")
-        self.db.gecmis_ekle({
+        kayit = {
             "zaman": now_iso(), "item_id": it["id"], "tur": it["tur"], "vkn": it["vkn"],
             "musteri": it["firma_adi"] or it["pdf_unvan"], "konu": it["konu"], "donem": it["donem"],
             "tutar": it["toplam_metin"], "ana_alici": settings.get("TEST_MAIL") if test else ana,
             "cc": ("(test) orijinal: " + ana + (" | " + cc if cc else "")) if test else cc,
             "dosya": it["dosya_adi"], "ek": it["ek_yol"], "durum": etiket, "hata": "",
-            "mail_konu": msg["Subject"], "message_id": msg["Message-ID"],
+            "mail_konu": msg["Subject"],
+            "mail_metin": it.get("mail_metin") or "",
+            "mail_html": it.get("mail_html") or "",
+            "message_id": msg["Message-ID"],
             "dup_key": it["dup_key"], "sha256": it["sha256"] if it["tur"] == "TAHAKKUK" else "",
-        })
+        }
+        smtp.send_message(msg, to_addrs=alicilar)
+        kayit["zaman"] = now_iso()
+        self.db.gecmis_ekle(kayit)
 
     def _hata_kaydet(self, it: dict, test: bool, err: str) -> None:
         self.db.gecmis_ekle({

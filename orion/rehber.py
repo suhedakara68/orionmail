@@ -439,6 +439,41 @@ class Rehber:
         with self._lock:
             return [m for m in self.musteriler if m.kisa_kod and alnum(m.kisa_kod) == k]
 
+    def bul_klasor(self, klasor_yolu: str) -> list[Musteri]:
+        """Klasör yolundaki parçalardan (içten dışa) firma adıyla birebir eşleşen kaydı bulur."""
+        if not klasor_yolu:
+            return []
+        parcalar = [p.strip() for p in re.split(r"[/\\]+", klasor_yolu) if p.strip()]
+        with self._lock:
+            for seg in reversed(parcalar):
+                sk = alnum(seg)
+                if not sk:
+                    continue
+                hit = [m for m in self.musteriler if alnum(m.firma) == sk]
+                if hit:
+                    return hit
+        return []
+
+    def bul_unvan(self, pdf_unvan: str, kisa_ad: str = "", esik: float = 0.62) -> list[Musteri]:
+        """VKN'siz SGK fişlerinde PDF unvanı (+ opsiyonel kısa kod) ile en yüksek tekil eşleşmeyi bulur."""
+        if not pdf_unvan:
+            return []
+        with self._lock:
+            skorlar: list[tuple[float, Musteri]] = []
+            for m in self.musteriler:
+                s = unvan_benzerligi(m.firma, pdf_unvan)
+                if kisa_ad and kisa_kod_uyumu(m.kisa_kod, kisa_ad):
+                    s = min(1.0, s + 0.15)
+                if s >= esik:
+                    skorlar.append((s, m))
+            if not skorlar:
+                return []
+            skorlar.sort(key=lambda x: x[0], reverse=True)
+            en_iyi = skorlar[0][0]
+            if len(skorlar) > 1 and (en_iyi - skorlar[1][0]) < 0.10:
+                return []
+            return [skorlar[0][1]]
+
     def ozet(self) -> dict:
         with self._lock:
             return {
@@ -476,8 +511,13 @@ def unvan_benzerligi(rehber_adi: str, pdf_unvan: str) -> float:
     return max(hit / len(a), SequenceMatcher(None, sa, sb).ratio())
 
 
+def _temiz_kisa(s: str) -> str:
+    k = alnum(s)
+    return re.sub(r"^(?:TASFHAL|TASFIYEHALINDE|TH)(?=[A-Z]{3,})", "", k)
+
+
 def kisa_kod_uyumu(rehber_kod: str, dosya_kisa: str) -> bool:
     if not rehber_kod or not dosya_kisa:
         return True
-    a, b = alnum(rehber_kod), alnum(dosya_kisa)
-    return a == b or a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.75
+    a, b = _temiz_kisa(rehber_kod), _temiz_kisa(dosya_kisa)
+    return a == b or (bool(a) and bool(b) and (a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.75))

@@ -27,6 +27,8 @@
     paperclip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>',
     mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   };
 
   const TITLES = {
@@ -37,6 +39,7 @@
     unmatched: "Eşleşmeyenler (VKN / Mail)",
     processed: "İşlenen Dosyalar",
     zero: "Sıfır / İstisna",
+    summary: "Canlı Özet Rapor & Takip",
     sent: "Gönderilmiş Mailler",
     rehber: "Müşteriler & Mailler",
   };
@@ -65,6 +68,8 @@
     templates: [],
     composeSelected: [],   // seçilen mükellef objeleri
     composeFileObj: null,  // { name, base64 }
+    summaryTab: "all",     // all | gonderildi | bekliyor | eksik | gelmeyen
+    summaryKonu: "",       // "" | KDV | KDV2 | MUH | SGK ...
   };
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -102,28 +107,143 @@
     return data;
   }
 
-  /* ---------------- PIN Girişi ---------------- */
+  /* ---------------- Kullanıcı Adı & Şifre Girişi ---------------- */
   function showLogin() {
     $("#login").classList.remove("hidden");
-    setTimeout(() => $("#pin")?.focus(), 80);
+    paintIcons($("#login"));
+    setTimeout(() => $("#loginUser")?.focus(), 80);
   }
+
+  $("#loginEye")?.addEventListener("click", () => {
+    const inp = $("#loginPass");
+    if (!inp) return;
+    inp.type = inp.type === "password" ? "text" : "password";
+  });
 
   $("#loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("#loginErr").textContent = "";
+    const btn = $("#loginSubmit");
+    if (btn) btn.disabled = true;
     try {
-      const r = await api("/api/login", { method: "POST", body: { pin: $("#pin").value } });
+      const username = ($("#loginUser")?.value || "").trim();
+      const password = $("#loginPass")?.value || "";
+      const r = await api("/api/login", { method: "POST", body: { username, password } });
       if (r.ok) {
         $("#login").classList.add("hidden");
-        $("#pin").value = "";
+        if ($("#loginPass")) $("#loginPass").value = "";
+        if (r.rol === "viewer") {
+          S.view = "sent";
+        } else {
+          await ensureCatalogLoaded();
+        }
         await fullReload();
       } else {
-        $("#loginErr").textContent = r.mesaj || "PIN hatalı";
+        $("#loginErr").textContent = r.mesaj || "Kullanıcı adı veya şifre hatalı";
       }
     } catch (err) {
       $("#loginErr").textContent = err.message;
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
+
+  $("#btnLogout")?.addEventListener("click", async () => {
+    try {
+      await api("/api/logout", { method: "POST", body: {} });
+    } catch {}
+    showLogin();
+  });
+
+  $("#btnUsers")?.addEventListener("click", openUsersDialog);
+
+  async function openUsersDialog() {
+    try {
+      const res = await api("/api/users");
+      const list = res.kullanicilar || [];
+      const rowsHtml = list.map((u) => `
+        <tr>
+          <td><b>${esc(u.username)}</b><div class="small muted">${esc(u.ad_soyad || "")}</div></td>
+          <td><span class="tag ${u.rol === "admin" ? "blue" : "green"}">${u.rol === "admin" ? "Yönetici" : "İzleyici (Salt Okunur)"}</span></td>
+          <td class="num" style="white-space:nowrap">
+            <button class="btn small capsule" data-u-pwd="${u.id}" data-u-name="${esc(u.username)}">Şifre</button>
+            <button class="btn small danger-soft" data-u-del="${u.id}" data-u-name="${esc(u.username)}">Sil</button>
+          </td>
+        </tr>`).join("");
+      openSheet("Kullanıcılar & İzleyici Hesapları", `
+        <p class="small muted" style="margin:0 0 10px">İzleyici hesapları yalnızca <b>Gönderilmiş Mailler</b> sekmesini ve mail ayrıntılarını salt okunur görebilir; gönderim veya düzenleme yapamaz.</p>
+        <div class="table-card" style="margin-bottom:14px;max-height:220px;overflow:auto">
+          <table class="t">
+            <thead><tr><th>Kullanıcı</th><th>Yetki</th><th class="num">İşlem</th></tr></thead>
+            <tbody>${rowsHtml || `<tr><td colspan="3" class="muted">Kullanıcı yok.</td></tr>`}</tbody>
+          </table>
+        </div>
+        <div style="border-top:1px solid var(--sep);padding-top:12px">
+          <b style="font-size:13px">Yeni Kullanıcı Ekle</b>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <input id="nuUser" class="in" placeholder="Kullanıcı adı (ör. ahmet)" style="padding:8px 10px;border-radius:10px;border:1px solid var(--sep);background:var(--fill-2);color:var(--text)">
+            <input id="nuName" class="in" placeholder="Ad Soyad (ör. Ahmet Yılmaz)" style="padding:8px 10px;border-radius:10px;border:1px solid var(--sep);background:var(--fill-2);color:var(--text)">
+            <input id="nuPass" type="password" class="in" placeholder="Şifre (en az 4 karakter)" style="padding:8px 10px;border-radius:10px;border:1px solid var(--sep);background:var(--fill-2);color:var(--text)">
+            <select id="nuRole" style="padding:8px 10px;border-radius:10px;border:1px solid var(--sep);background:var(--fill-2);color:var(--text)">
+              <option value="viewer">İzleyici (Sadece Giden Mailler)</option>
+              <option value="admin">Yönetici (Tam Yetki)</option>
+            </select>
+          </div>
+        </div>
+      `, [
+        { label: "Kapat", cls: "capsule" },
+        {
+          label: "Kullanıcı Ekle", cls: "primary",
+          onClick: async () => {
+            try {
+              const r = await api("/api/users/add", {
+                method: "POST",
+                body: {
+                  username: $("#nuUser")?.value || "",
+                  ad_soyad: $("#nuName")?.value || "",
+                  password: $("#nuPass")?.value || "",
+                  rol: $("#nuRole")?.value || "viewer",
+                },
+              });
+              toast(r.mesaj, !r.ok);
+              if (r.ok) openUsersDialog();
+            } catch (e) { toast(e.message, true); }
+          },
+        },
+      ]);
+      $$("[data-u-del]", $("#sheetBody")).forEach((b) => {
+        b.addEventListener("click", async () => {
+          const id = Number(b.getAttribute("data-u-del"));
+          try {
+            const r = await api("/api/users/delete", { method: "POST", body: { id } });
+            toast(r.mesaj, !r.ok);
+            openUsersDialog();
+          } catch (e) { toast(e.message, true); }
+        });
+      });
+      $$("[data-u-pwd]", $("#sheetBody")).forEach((b) => {
+        b.addEventListener("click", () => {
+          const id = Number(b.getAttribute("data-u-pwd"));
+          const un = b.getAttribute("data-u-name");
+          openSheet(`Şifre Değiştir – ${un}`, `
+            <input id="chgPwdInp" type="password" placeholder="Yeni şifre (en az 4 karakter)" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--sep);background:var(--fill-2);color:var(--text)">
+          `, [
+            { label: "Vazgeç", cls: "capsule", onClick: () => openUsersDialog() },
+            {
+              label: "Kaydet", cls: "primary",
+              onClick: async () => {
+                try {
+                  const r = await api("/api/users/password", { method: "POST", body: { id, password: $("#chgPwdInp")?.value || "" } });
+                  toast(r.mesaj, !r.ok);
+                  openUsersDialog();
+                } catch (e) { toast(e.message, true); }
+              },
+            },
+          ]);
+        });
+      });
+    } catch (e) { toast(e.message, true); }
+  }
 
   /* ---------------- Üst Durum & Bantlar ---------------- */
   function renderState(st) {
@@ -157,8 +277,19 @@
         ? `Mobil PWA: <span class="num">${esc(st.lan_url)}</span>`
         : `Mobil PWA kapalı (<code>APP_PIN</code> belirleyin)`);
 
+    // Kullanıcı bilgisi çipi
+    const uc = $("#userChip");
+    if (uc && st.kullanici) {
+      uc.classList.remove("hidden");
+      $("#userChipName").textContent = st.kullanici.ad_soyad || st.kullanici.username || "";
+      $("#userChipRole").textContent = st.sadece_izleme ? "İzleyici · Salt Okunur" : "Yönetici · Tam Yetki";
+    }
+
     // Uyarı / İlerleme bantları
     document.body.classList.toggle("viewer-mode", !!st.sadece_izleme);
+    if (st.sadece_izleme && S.view !== "sent") {
+      S.view = "sent";
+    }
     const b = [];
     if (st.sadece_izleme) {
       b.push(`<div class="banner blue">${icon("info")}<span><b>👁️ Sadece İzleme Modu:</b> Tüm kayıtları, PDF'leri ve gönderim durumlarını inceleyebilirsiniz. Mail gönderme ve düzenleme yetkisi yalnızca yöneticidedir.</span></div>`);
@@ -642,16 +773,19 @@
           <thead><tr><th>Zaman</th><th>Durum</th><th>VKN</th><th>Müşteri</th><th>Konu / Dönem</th><th class="num">Tutar</th><th>Alıcı / CC</th><th>Dosya</th><th class="num">İşlem</th></tr></thead>
           <tbody>
             ${flt.map((r) => `
-              <tr>
+              <tr data-hist-open="${r.id}" style="cursor:pointer">
                 <td class="num">${esc((r.zaman || "").replace("T", " "))}</td>
                 <td><span class="tag ${r.durum === "Gönderildi" || r.durum === "WhatsApp Gönderildi" ? "green" : r.durum === "Hata" ? "red" : "purple"}">${esc(r.durum)}</span>${r.hata ? `<div class="small muted">${esc(r.hata)}</div>` : ""}</td>
                 <td class="num">${esc(r.vkn)}</td>
-                <td><b>${esc(r.musteri)}</b></td>
+                <td><b>${esc(r.musteri)}</b><div class="small muted">${esc(r.mail_konu || "")}</div></td>
                 <td>${esc(r.konu)} · ${esc(r.donem)}</td>
                 <td class="num">${esc(r.tutar ? r.tutar + " TL" : "—")}</td>
-                <td>${esc(r.ana_alici)}${r.cc ? `<div class="small muted">${esc(r.cc)}</div>` : ""}</td>
+                <td>${esc(r.ana_alici)}${r.cc ? `<div class="small muted">CC: ${esc(r.cc)}</div>` : ""}</td>
                 <td class="small">${esc(r.dosya)}</td>
-                <td class="num"><button class="btn small danger-soft" data-hist-del="${r.id}">Sil</button></td>
+                <td class="num" style="white-space:nowrap">
+                  <button class="btn small capsule" data-hist-view="${r.id}">İncele</button>
+                  <button class="btn small danger-soft" data-hist-del="${r.id}">Sil</button>
+                </td>
               </tr>`).join("") || `<tr><td colspan="9" class="muted">Henüz gönderim kaydı yok.</td></tr>`}
           </tbody>
         </table>
@@ -667,12 +801,230 @@
         { label: "Evet, Temizle", cls: "danger-soft", onClick: async () => { const r = await api("/api/history/delete", { method: "POST", body: { all: true } }); toast(r.mesaj); await reloadView(false); } },
       ]);
     });
+    $$("[data-hist-open]", $("#tablePane")).forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("[data-hist-del]")) return;
+        openHistoryDetail(Number(tr.getAttribute("data-hist-open")));
+      });
+    });
+    $$("[data-hist-view]", $("#tablePane")).forEach((b) => {
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openHistoryDetail(Number(b.getAttribute("data-hist-view")));
+      });
+    });
     $$("[data-hist-del]", $("#tablePane")).forEach((b) => {
-      b.addEventListener("click", async () => {
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
         const id = Number(b.getAttribute("data-hist-del"));
         const r = await api("/api/history/delete", { method: "POST", body: { ids: [id] } });
         toast(r.mesaj);
         await reloadView(false);
+      });
+    });
+  }
+
+  async function openHistoryDetail(id) {
+    try {
+      const h = await api(`/api/history/${id}`);
+      const bodyHtml = h.mail_html
+        ? `<iframe sandbox="" style="width:100%;height:340px;border:1px solid var(--sep);border-radius:12px;background:#fff" srcdoc="${esc(h.mail_html)}"></iframe>`
+        : (h.mail_metin
+          ? `<pre style="white-space:pre-wrap;font-family:inherit;background:var(--fill-2);padding:14px;border-radius:12px;margin:0;max-height:300px;overflow:auto">${esc(h.mail_metin)}</pre>`
+          : `<div class="muted small" style="padding:12px;background:var(--fill-2);border-radius:10px">Bu kayıt eski sürümden kaldığı için mail metni saklanmamış; alıcı, konu, tutar ve PDF bilgileri yukarıdadır.</div>`);
+      openSheet(`Gönderilen Mail Detayı – ${h.musteri || "Mükellef"}`, `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;font-size:13px">
+          <div style="background:var(--fill-2);padding:10px 12px;border-radius:10px">
+            <div class="small muted">Alıcı (To)</div>
+            <div><b>${esc(h.ana_alici || "—")}</b></div>
+            ${h.cc ? `<div class="small muted" style="margin-top:4px">CC: ${esc(h.cc)}</div>` : ""}
+          </div>
+          <div style="background:var(--fill-2);padding:10px 12px;border-radius:10px">
+            <div class="small muted">Gönderim &amp; Tutar</div>
+            <div><b>${esc((h.zaman || "").replace("T", " "))}</b> · <span class="tag green">${esc(h.durum)}</span></div>
+            <div class="small muted" style="margin-top:4px">${esc(h.konu || "—")} · ${esc(h.donem || "—")} ${h.tutar ? "· <b>" + esc(h.tutar) + " TL</b>" : ""}</div>
+          </div>
+        </div>
+        <div style="margin-bottom:10px;font-size:13px">
+          <span class="small muted">Konu:</span> <b>${esc(h.mail_konu || "—")}</b>
+        </div>
+        ${h.dosya ? `<div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:var(--fill-2)">
+          <span class="small">📎 <b>${esc(h.dosya)}</b></span>
+          ${h.ek_var ? `<a class="btn small primary" href="/api/history/${h.id}/pdf" target="_blank" rel="noopener">PDF Önizle / Aç</a>` : `<span class="small muted">Ek arşivi yok</span>`}
+        </div>` : ""}
+        ${bodyHtml}
+      `, [{ label: "Kapat", cls: "primary" }]);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function renderSummary() {
+    const data = await api("/api/summary");
+    const oz = data.ozet || {};
+    const kayitlar = data.kayitlar || [];
+    const gelmeyen = data.gelmeyen_musteriler || [];
+    const konuOzet = data.konu_ozet || [];
+    const q = S.q.trim().toLocaleLowerCase("tr");
+
+    const tab = S.summaryTab || "all";
+    const konuFlt = S.summaryKonu || "";
+
+    const tabBtn = (id, label, count) =>
+      `<button class="btn small ${tab === id ? "primary" : "capsule"}" data-sum-tab="${id}">${label} <b>(${count})</b></button>`;
+
+    const gonderilenSayi = kayitlar.filter((x) => x.kategori === "gonderildi").length;
+    const bekleyenSayi = kayitlar.filter((x) => x.kategori === "bekliyor" || x.kategori === "eksik").length;
+    const eksikSayi = kayitlar.filter((x) => x.kategori === "eksik").length;
+
+    let bodyHtml = "";
+    if (tab === "gelmeyen") {
+      const flt = gelmeyen.filter((m) => !q || `${m.firma} ${m.vkn} ${m.ana_mail} ${m.cc} ${m.eksik_detay}`.toLocaleLowerCase("tr").includes(q));
+      bodyHtml = `
+        <div class="table-card">
+          <table class="t">
+            <thead><tr><th>Şirket / Müşteri</th><th>VKN</th><th>Ana Mail</th><th>CC</th><th>Durum / Eksik</th></tr></thead>
+            <tbody>
+              ${flt.map((m) => `
+                <tr>
+                  <td><b>${esc(m.firma)}</b></td>
+                  <td class="num">${esc(m.vkn)}</td>
+                  <td>${m.ana_mail ? esc(m.ana_mail) : `<span class="tag red">Mail Eksik</span>`}</td>
+                  <td class="small muted">${esc(m.cc || "—")}</td>
+                  <td><span class="tag orange">${esc(m.eksik_detay)}</span></td>
+                </tr>`).join("") || `<tr><td colspan="5" class="muted">Tüm aktif müşterilerin tahakkuk belgesi gelmiş görünüyor.</td></tr>`}
+            </tbody>
+          </table>
+        </div>`;
+    } else {
+      const flt = kayitlar.filter((r) => {
+        if (tab === "gonderildi" && r.kategori !== "gonderildi") return false;
+        if (tab === "bekliyor" && r.kategori === "gonderildi") return false;
+        if (tab === "eksik" && r.kategori !== "eksik") return false;
+        if (konuFlt && (r.konu || "").toUpperCase() !== konuFlt) return false;
+        if (!q) return true;
+        return `${r.firma} ${r.vkn} ${r.konu} ${r.donem} ${r.alici} ${r.cc} ${r.durum} ${r.eksik_detay} ${r.dosya}`.toLocaleLowerCase("tr").includes(q);
+      });
+      bodyHtml = `
+        <div class="table-card">
+          <table class="t">
+            <thead>
+              <tr>
+                <th>Durum</th>
+                <th>Şirket / Müşteri</th>
+                <th>VKN</th>
+                <th>Vergi / Dönem</th>
+                <th class="num">Tutar (TL)</th>
+                <th>Vade</th>
+                <th>Alıcı Mail (Nereye Gitti / Gidecek)</th>
+                <th>Eksik / Açıklama</th>
+                <th class="num">Zaman</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${flt.map((r) => {
+                const cls = r.kategori === "gonderildi" ? "green" : (r.kategori === "eksik" ? "red" : "blue");
+                return `
+                <tr ${r.item_id && r.kategori !== "gonderildi" ? `data-sum-open="${r.item_id}" style="cursor:pointer"` : ""}>
+                  <td><span class="tag ${cls}">${esc(r.durum)}</span></td>
+                  <td><b>${esc(r.firma)}</b><div class="small muted">${esc(r.dosya)}</div></td>
+                  <td class="num">${esc(r.vkn || "—")}</td>
+                  <td><b>${esc(r.konu)}</b> · ${esc(r.donem)}</td>
+                  <td class="num"><b>${esc(r.tutar_metin)} TL</b></td>
+                  <td class="num">${esc(r.vade || "—")}</td>
+                  <td>${r.alici ? esc(r.alici) : `<span class="tag red">Mail Yok</span>`}${r.cc ? `<div class="small muted">CC: ${esc(r.cc)}</div>` : ""}</td>
+                  <td class="small ${r.kategori === "eksik" ? "err" : "muted"}">${esc(r.eksik_detay)}</td>
+                  <td class="num small muted">${esc(r.zaman)}</td>
+                </tr>`;
+              }).join("") || `<tr><td colspan="9" class="muted">Bu filtrede kayıt bulunamadı.</td></tr>`}
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    $("#tablePane").innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+        <div class="small muted">
+          <b>🟢 Canlı Takip Aktif</b> · Dönem: <b>${esc(oz.aktif_donem || "Genel")}</b>
+          ${oz.son_tarama ? ` · Son Tarama: <b>${esc(oz.son_tarama)}</b>` : ""}
+          ${oz.watch_dir ? ` · Klasör: <code>${esc(oz.watch_dir)}</code>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <a class="btn small primary" href="/api/summary/export" download="OrionMail_Ozet_Takip_Raporu.xlsx">📊 Özet Raporu Excel İndir</a>
+        </div>
+      </div>
+
+      <div class="stat-row" style="margin-bottom:14px">
+        <div class="stat"><b>${oz.gonderilen_sayi || 0}</b><span>Gönderilen (${esc(oz.gonderilen_toplam_metin || "0,00")} TL)</span></div>
+        <div class="stat"><b>${oz.bekleyen_sayi || 0}</b><span>Gitmeyen / Kuyrukta (${esc(oz.bekleyen_toplam_metin || "0,00")} TL)</span></div>
+        <div class="stat"><b style="color:var(--red)">${oz.eksik_sayi || 0}</b><span>Eksik / Eşleşmeyen Fiş</span></div>
+        <div class="stat"><b style="color:var(--orange)">${oz.gelmeyen_musteri_sayi || 0} / ${oz.toplam_aktif_musteri || 0}</b><span>Belgesi Gelmeyen Müşteri</span></div>
+        <div class="stat"><b>${esc(oz.genel_toplam_metin || "0,00")} TL</b><span>Genel Toplam Tahakkuk</span></div>
+      </div>
+
+      ${konuOzet.length ? `
+        <div class="table-card" style="margin-bottom:14px">
+          <table class="t">
+            <thead>
+              <tr>
+                <th>Vergi Türü</th>
+                <th class="num">Gönderilen</th>
+                <th class="num">Gönderilen Tutar</th>
+                <th class="num">Gitmeyen / Kuyrukta</th>
+                <th class="num">Bekleyen Tutar</th>
+                <th class="num">Eksik / Sorunlu</th>
+                <th class="num">Toplam Tutar</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${konuOzet.map((k) => `
+                <tr data-sum-konu="${esc(k.konu)}" style="cursor:pointer;${konuFlt === k.konu ? "background:rgba(10,132,255,.10)" : ""}">
+                  <td><b>${esc(k.konu)}</b> ${konuFlt === k.konu ? `<span class="tag blue">Filtreli</span>` : ""}</td>
+                  <td class="num"><span class="tag green">${k.gonderilen}</span></td>
+                  <td class="num">${esc(k.gonderilen_tutar)} TL</td>
+                  <td class="num"><span class="tag blue">${k.bekleyen}</span></td>
+                  <td class="num">${esc(k.bekleyen_tutar)} TL</td>
+                  <td class="num">${k.eksik ? `<span class="tag red">${k.eksik}</span>` : "0"}</td>
+                  <td class="num"><b>${esc(k.toplam_tutar)} TL</b></td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : ""}
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        ${tabBtn("all", "Tümü", kayitlar.length)}
+        ${tabBtn("gonderildi", "✅ Gönderilenler", gonderilenSayi)}
+        ${tabBtn("bekliyor", "⏳ Gitmeyen / Kuyrukta", bekleyenSayi)}
+        ${tabBtn("eksik", "⚠️ Eksik / Eşleşmeyen", eksikSayi)}
+        ${tabBtn("gelmeyen", "📋 Belgesi Gelmeyen Müşteriler", gelmeyen.length)}
+        ${konuFlt ? `<button class="btn small danger-soft" id="btnClearKonu">Vergi Filtresini Kaldır (${esc(konuFlt)})</button>` : ""}
+      </div>
+
+      ${bodyHtml}
+    `;
+
+    $$("[data-sum-tab]", $("#tablePane")).forEach((b) => {
+      b.addEventListener("click", () => {
+        S.summaryTab = b.getAttribute("data-sum-tab");
+        renderSummary();
+      });
+    });
+    $$("[data-sum-konu]", $("#tablePane")).forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const k = tr.getAttribute("data-sum-konu");
+        S.summaryKonu = S.summaryKonu === k ? "" : k;
+        if (S.summaryTab === "gelmeyen") S.summaryTab = "all";
+        renderSummary();
+      });
+    });
+    $("#btnClearKonu")?.addEventListener("click", () => {
+      S.summaryKonu = "";
+      renderSummary();
+    });
+    $$("[data-sum-open]", $("#tablePane")).forEach((tr) => {
+      tr.addEventListener("click", async () => {
+        const id = Number(tr.getAttribute("data-sum-open"));
+        S.selectedId = id;
+        await setView("pending");
+        await selectItem(id, true);
       });
     });
   }
@@ -1042,7 +1394,7 @@
     $("#viewTitle").textContent = TITLES[view] || "Kuyruk";
     $$("#nav a, #tabbar a").forEach((a) => a.classList.toggle("active", a.getAttribute("data-view") === view));
 
-    const isTable = view === "sent" || view === "rehber" || view === "processed";
+    const isTable = view === "sent" || view === "rehber" || view === "processed" || view === "summary";
     $("#content").classList.toggle("full", isTable);
     $("#listPane").classList.toggle("hidden", isTable);
     $("#detailPane").classList.toggle("hidden", isTable);
@@ -1064,6 +1416,7 @@
     if (S.view === "sent") return renderHistory();
     if (S.view === "rehber") return renderRehber();
     if (S.view === "processed") return renderProcessed();
+    if (S.view === "summary") return renderSummary();
     S.items = await api(`/api/items?view=${encodeURIComponent(S.view)}`);
     renderList();
     if (keepSelection && S.selectedId && S.items.some((x) => x.id === S.selectedId)) {
@@ -1127,6 +1480,7 @@
     if (S.view === "sent") renderHistory();
     else if (S.view === "rehber") renderRehber();
     else if (S.view === "processed") renderProcessed();
+    else if (S.view === "summary") renderSummary();
     else renderList();
   });
 
@@ -1741,7 +2095,11 @@
     try {
       const auth = await api("/api/auth");
       if (!auth.yetkili) return showLogin();
-      await ensureCatalogLoaded();
+      if (auth.sadece_izleme) {
+        S.view = "sent";
+      } else {
+        await ensureCatalogLoaded();
+      }
       await fullReload();
     } catch {
       /* sunucu henüz açılıyor olabilir */

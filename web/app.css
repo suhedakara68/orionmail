@@ -73,8 +73,13 @@ body.viewer-mode #btnSend,
 body.viewer-mode #btnLastDay,
 body.viewer-mode #btnTest,
 body.viewer-mode #btnSmtp,
+body.viewer-mode #btnUsers,
 body.viewer-mode #btnScan,
 body.viewer-mode #bulkBar,
+body.viewer-mode #modeBadge,
+body.viewer-mode #nav .nav-section:first-of-type,
+body.viewer-mode #nav a:not([data-view="sent"]),
+body.viewer-mode #tabbar a:not([data-view="sent"]),
 body.viewer-mode .actions,
 body.viewer-mode [data-rehber-save],
 body.viewer-mode [data-rehber-mail],
@@ -301,14 +306,74 @@ table.t tr:last-child td { border-bottom: 0; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .toast.err { background: rgba(255,59,48,.95); }
 
-/* ---------------- Giriş ---------------- */
-.login { position: fixed; inset: 0; display: grid; place-items: center; z-index: 100; background: var(--bg); }
-.login-card { width: min(340px, calc(100vw - 32px)); padding: 28px; border-radius: 18px; text-align: center; box-shadow: var(--shadow); background: var(--surface); }
-.login-icon { width: 72px; height: 72px; border-radius: 16px; }
-.login h1 { margin: 12px 0 4px; font-size: 22px; }
-.login input { width: 100%; height: 44px; border-radius: 12px; border: 1px solid var(--sep); background: var(--fill-2); color: var(--text); font-size: 18px; text-align: center; margin: 14px 0 10px; outline: none; letter-spacing: .3em; }
-.login input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0,122,255,.2); }
-.err { color: var(--red); min-height: 18px; }
+/* ---------------- Şık Kurumsal Giriş Ekranı ---------------- */
+.login {
+  position: fixed; inset: 0; display: grid; place-items: center; z-index: 200; overflow: hidden;
+  background: radial-gradient(circle at 18% 20%, #1d4ed8 0%, transparent 45%),
+              radial-gradient(circle at 82% 82%, #0ea5e9 0%, transparent 42%),
+              linear-gradient(135deg, #071329 0%, #0f254a 52%, #17366d 100%);
+}
+.login-orb {
+  position: absolute; border-radius: 50%; filter: blur(70px); opacity: .28; pointer-events: none;
+}
+.login-orb.orb-1 { width: 380px; height: 380px; background: #38bdf8; top: -110px; left: -90px; }
+.login-orb.orb-2 { width: 420px; height: 420px; background: #6366f1; bottom: -140px; right: -110px; }
+.login-card {
+  position: relative; width: min(410px, calc(100vw - 32px)); padding: 34px 32px 26px;
+  border-radius: 24px; background: rgba(255, 255, 255, .96); color: #0f172a;
+  box-shadow: 0 28px 70px rgba(2, 8, 23, .48), 0 0 0 1px rgba(255,255,255,.35);
+  backdrop-filter: blur(18px);
+}
+.login-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+.login-logo {
+  width: 50px; height: 50px; border-radius: 14px; display: grid; place-items: center;
+  background: linear-gradient(135deg, #1e3a8a, #2563eb); color: #fff;
+  font-weight: 800; font-size: 24px; letter-spacing: -.02em;
+  box-shadow: 0 10px 24px rgba(30, 58, 138, .35);
+}
+.login-kicker { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: #2563eb; }
+.login-brand h1 { margin: 2px 0 0; font-size: 24px; font-weight: 800; color: #0f172a; letter-spacing: -.02em; }
+.login-sub { margin: 6px 0 22px; font-size: 13.5px; color: #64748b; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-field { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.login-field span { font-size: 12px; font-weight: 600; color: #334155; }
+.login-input-wrap {
+  position: relative; display: flex; align-items: center;
+  background: #f1f5f9; border: 1.5px solid #e2e8f0; border-radius: 13px; padding: 0 12px;
+  transition: border-color .18s, box-shadow .18s, background .18s;
+}
+.login-input-wrap:focus-within {
+  background: #fff; border-color: #2563eb; box-shadow: 0 0 0 4px rgba(37, 99, 235, .14);
+}
+.login-input-wrap i { display: inline-flex; width: 17px; height: 17px; color: #64748b; flex-shrink: 0; }
+.login-input-wrap input {
+  width: 100%; height: 44px; border: 0; background: transparent; color: #0f172a;
+  font-size: 14.5px; padding: 0 10px; outline: none;
+}
+.login-eye {
+  border: 0; background: transparent; cursor: pointer; font-size: 15px; opacity: .65; padding: 4px;
+}
+.login-eye:hover { opacity: 1; }
+.login-submit {
+  width: 100%; height: 46px; border: 0; border-radius: 13px; cursor: pointer;
+  background: linear-gradient(135deg, #1e3a8a, #2563eb); color: #fff;
+  font-size: 15px; font-weight: 700; letter-spacing: .01em; margin-top: 2px;
+  box-shadow: 0 10px 22px rgba(37, 99, 235, .32); transition: transform .12s, filter .15s;
+}
+.login-submit:hover { filter: brightness(1.06); }
+.login-submit:active { transform: translateY(1px); }
+.login-foot {
+  margin-top: 18px; padding-top: 14px; border-top: 1px solid #e2e8f0;
+  font-size: 11.5px; line-height: 1.5; color: #64748b; text-align: center;
+}
+.user-chip {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; margin-bottom: 8px; border-radius: 12px;
+  background: var(--fill-2); border: 1px solid var(--sep);
+}
+.user-chip-info { min-width: 0; display: flex; flex-direction: column; }
+.user-chip-info b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.err { color: var(--red); min-height: 18px; font-size: 12.5px; margin: 0; }
 
 /* ---------------- Mobil sekme çubuğu ---------------- */
 .tabbar { display: none; }

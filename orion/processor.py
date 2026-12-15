@@ -59,30 +59,30 @@ class Processor:
                 self._dosya_kaydet(path, st, sha, mevcut["id"], "Mükerrer dosya – mevcut kayıt")
                 return mevcut["id"]
             gonderilmis = self.db.one(
-                "SELECT id, musteri, zaman FROM history WHERE durum='Gönderildi' AND sha256=? AND sha256<>''",
+                "SELECT id, musteri, zaman FROM history WHERE durum IN ('Gönderildi','WhatsApp Gönderildi') AND sha256=? AND sha256<>''",
                 (sha,),
             )
             if gonderilmis:
                 log.info("Daha önce gönderilmiş tahakkuk atlandı (%s): %s", gonderilmis["zaman"], path.name)
-                self._dosya_kaydet(path, st, sha, None, f"Daha önce gönderildi ({gonderilmis['zaman'][:10]})")
+                self._dosya_kaydet(path, st, sha, None, f"Daha önce gönderildi ({gonderilmis['zaman'][:10]}) – tekrar atılmaz")
                 return None
 
             watch_dirs = settings.watch_dirs()
             watch_dir = next((d for d in watch_dirs if d.resolve() in path.resolve().parents), watch_dirs[0])
             if settings.bool("SADECE_TAHAKKUK"):
                 yol_bilgi = parse_yol(path, watch_dir=watch_dir)
-                if yol_bilgi.dosya_belge_turu in ("BYN", "HZM", "BLD") or yol_bilgi.belge_turu in ("BYN", "HZM", "BLD"):
-                    try:
-                        ham = pdf_metni(path)
-                    except Exception:  # noqa: BLE001
-                        ham = ""
-                    atla, neden = tahakkuk_disi_mi(yol_bilgi, ham)
-                    if atla:
-                        log.info("Tahakkuk dışı belge atlandı (%s): %s", neden, path)
-                        self._dosya_kaydet(path, st, sha, None, neden)
-                        return None
-
-            p = parse_pdf(path, watch_dir=watch_dir)
+                try:
+                    ham = pdf_metni(path, ocr=(yol_bilgi.dosya_belge_turu not in ("BYN", "HZM", "BLD", "DEK")))
+                except Exception:  # noqa: BLE001
+                    ham = ""
+                atla, neden = tahakkuk_disi_mi(yol_bilgi, ham)
+                if atla:
+                    log.info("Tahakkuk dışı belge atlandı (%s): %s", neden, path)
+                    self._dosya_kaydet(path, st, sha, None, neden)
+                    return None
+                p = parse_pdf(path, watch_dir=watch_dir, metin=ham if ham else None)
+            else:
+                p = parse_pdf(path, watch_dir=watch_dir)
             ek_yol = self._arsivle(path, sha, p.dosya_adi)
             item = {
                 "tur": "TAHAKKUK",
@@ -94,6 +94,15 @@ class Processor:
                 "onay": "BEKLE",
             }
             item.update(self.degerlendir(p, ek_yol=str(ek_yol), sha=sha))
+            onceki_dup = self.db.daha_once_gonderildi(item.get("dup_key") or "", sha)
+            if onceki_dup:
+                log.info("Mükerrer tahakkuk daha önce gönderildiği için kuyruğa alınmadı (%s): %s",
+                         onceki_dup["zaman"], p.dosya_adi)
+                self._dosya_kaydet(
+                    path, st, sha, None,
+                    f"Daha önce gönderildi ({onceki_dup['zaman'][:10]} – {onceki_dup['ana_alici']}) – tekrar atılmaz",
+                )
+                return None
             item_id = self.db.item_ekle(item)
             self._dosya_kaydet(path, st, sha, item_id, item["durum"])
             log.info("Kuyruğa eklendi #%s %s -> %s (%s)", item_id, p.dosya_adi, item["durum"], item["senaryo"])
@@ -144,7 +153,7 @@ class Processor:
             vkn = vkn_klasor
         else:
             vkn = vkn_pdf if (vkn_pdf and p.pdf_vkn_kesin) else (vkn_dosya or vkn_pdf)
-        if not vkn:
+        if not vkn and p.konu != "SGK":
             u.append(_u("KRITIK", "VKN/TCKN bulunamadı (klasör adı, dosya adı ve PDF)"))
 
         # ---- Rehber eşleştirme ----
@@ -163,15 +172,32 @@ class Processor:
                 u.append(_u("ENGEL", self.rehber.hata))
             if vkn:
                 u.append(_u("ENGEL", f"VKN {vkn} rehberde bulunamadı"))
-            kk = self.rehber.bul_kisa_kod(p.dosya.kisa_ad)
+            kk = self.rehber.bul_klasor(p.dosya.klasor_adi) or self.rehber.bul_kisa_kod(p.dosya.kisa_ad)
+            if not kk and p.konu == "SGK" and p.pdf_unvan:
+                kk = self.rehber.bul_unvan(p.pdf_unvan, p.dosya.kisa_ad)
             if kk:
                 m = kk[0]
-                u.append(_u("KRITIK", f"Yalnızca kısa kod ile eşleşti ({m.kisa_kod}); VKN doğrulanamadı"
-                                      + (" – rehberde VKN eksik" if not m.vkn else "")))
+                sgk_ok = (
+                    p.konu == "SGK"
+                    and bool(p.pdf_unvan)
+                    and unvan_benzerligi(m.firma, p.pdf_unvan) >= settings.float("UNVAN_ESIK", 0.5)
+                )
+                if sgk_ok:
+                    u.append(_u("BILGI", f"SGK fişi kısa kod ({m.kisa_kod}) ve PDF unvanı ile eşleşti"))
+                else:
+                    if not vkn and p.konu == "SGK":
+                        u.append(_u("KRITIK", "VKN/TCKN bulunamadı (klasör adı, dosya adı ve PDF)"))
+                    u.append(_u("KRITIK", f"Yalnızca kısa kod ile eşleşti ({m.kisa_kod}); VKN doğrulanamadı"
+                                          + (" – rehberde VKN eksik" if not m.vkn else "")))
                 # alıcı bilgisi var -> ENGEL'i KRITIK'e indir
                 u = [x for x in u if not (x["seviye"] == "ENGEL" and "rehberde bulunamadı" in x["mesaj"])]
+            elif not vkn and p.konu == "SGK":
+                u.append(_u("ENGEL", f"SGK fişindeki müşteri ({p.pdf_unvan or p.dosya.kisa_ad or '-'}) rehberde bulunamadı"))
 
         if m:
+            klasor_m = self.rehber.bul_klasor(p.dosya.klasor_adi)
+            if klasor_m and all(km.satir != m.satir for km in klasor_m):
+                u.append(_u("KRITIK", f"PDF farklı müşteri klasöründe: '{klasor_m[0].firma}' ≠ '{m.firma}'"))
             for w in m.uyarilar:
                 if w.startswith("Pasif"):
                     u.append(_u("KRITIK", f"PASİF mükellef – gönderim engelli. Not: {m.not_ or '-'}"))
@@ -185,7 +211,8 @@ class Processor:
                     u.append(_u("BILGI", w))
             # Unvan / kısa kod uyumu
             if p.dosya.kisa_ad and m.kisa_kod and not kisa_kod_uyumu(m.kisa_kod, p.dosya.kisa_ad):
-                u.append(_u("KRITIK", f"Dosya kısa adı ({p.dosya.kisa_ad}) rehber kısa kodu ({m.kisa_kod}) ile uyuşmuyor"))
+                sev = "KRITIK" if (not adaylar or p.dosya.standart) else "BILGI"
+                u.append(_u(sev, f"Dosya kısa adı ({p.dosya.kisa_ad}) rehber kısa kodu ({m.kisa_kod}) ile uyuşmuyor"))
             if p.pdf_unvan:
                 oran = unvan_benzerligi(m.firma, p.pdf_unvan)
                 if oran < settings.float("UNVAN_ESIK", 0.5):
@@ -216,7 +243,10 @@ class Processor:
         if toplam_d is None:
             u.append(_u("KRITIK", "Ödenecek tutar okunamadı"))
         if toplam_d and toplam_d > 0 and not p.vade:
-            u.append(_u("KRITIK", "Son ödeme tarihi (VADESİ) okunamadı"))
+            if p.konu == "SGK":
+                u.append(_u("BILGI", "SGK tahakkuk fişinde vade tarihi yer almaz (genelde takip eden ay son günüdür)"))
+            else:
+                u.append(_u("KRITIK", "Son ödeme tarihi (VADESİ) okunamadı"))
 
         # ---- PDF eki ----
         if not ek_yol or not Path(ek_yol).exists():
@@ -287,10 +317,12 @@ class Processor:
                     if it.get("tur") == "MANUEL" or not it.get("parse_json"):
                         data = self._degerlendir_manuel(it)
                     else:
-                        if it.get("tur") == "TAHAKKUK" and it.get("kaynak_yol") and Path(it["kaynak_yol"]).exists():
+                        if it.get("parse_json"):
+                            p = ParseSonuc.from_dict(json.loads(it["parse_json"]))
+                        elif it.get("tur") == "TAHAKKUK" and it.get("kaynak_yol") and Path(it["kaynak_yol"]).exists():
                             p = parse_pdf(Path(it["kaynak_yol"]), watch_dir=settings.path("WATCH_DIR"))
                         else:
-                            p = ParseSonuc.from_dict(json.loads(it["parse_json"]))
+                            p = ParseSonuc.from_dict({})
                         data = self.degerlendir(p, it["ek_yol"], it["sha256"], tur=it["tur"], item_id=it["id"])
                         data["parse_json"] = json.dumps(p.to_dict(), ensure_ascii=False)
                     if it["durum"] in ("Hata", "Test Gönderildi") and data["durum"] == "Hazır":

@@ -74,31 +74,31 @@ def main() -> None:
     scheme = "https" if settings.get("SSL_CERT") else "http"
     yerel_url = f"{scheme}://127.0.0.1:{port}"
     if _port_acik_mi(port):
-        print(f"OrionMail zaten çalışıyor ({yerel_url}) – mevcut pencere açılıyor...")
+        if sys.stdout is not None:
+            print(f"OrionMail zaten çalışıyor ({yerel_url}) – mevcut pencere açılıyor...")
         if "--pencere-yok" not in sys.argv:
             pencere_ac(yerel_url)
         return
 
     logging_kur()
     app = App()
-    app.yenile()
-    app.baslat()
+    app.rehber.yukle_gerekirse()
     httpd = server.calistir(app)
     threading.Thread(target=httpd.serve_forever, daemon=True, name="http").start()
+    # Ağır klasör tarama ve senkron işlemleri pencere açılışını bloklamadan arka planda başlar
+    app.baslat()
 
-    print("=" * 64)
-    print("  OrionMail çalışıyor")
-    print(f"  Masaüstü : {yerel_url}")
-    if getattr(app, "dinlenen_host", "") != "127.0.0.1":
-        print(f"  Telefon  : {scheme}://{lan_ip()}:{port}   (aynı Wi-Fi, PIN ile)")
-    else:
-        print("  Telefon  : KAPALI (.env içinde APP_PIN tanımlayın)")
-    print(f"  İzlenen klasör : {app.watcher.dir}")
-    print(f"  TEST MODU      : {'AÇIK' if app.mailer.test_modu() else 'KAPALI (CANLI)'}")
-    if settings.smtp_eksikler:
-        print(f"  UYARI: SMTP ayarları eksik -> {', '.join(settings.smtp_eksikler)}")
-    print("  Kapatmak için bu pencerede Ctrl+C")
-    print("=" * 64)
+    if sys.stdout is not None:
+        print("=" * 64)
+        print("  OrionMail çalışıyor")
+        print(f"  Masaüstü : {yerel_url}")
+        if getattr(app, "dinlenen_host", "") != "127.0.0.1":
+            print(f"  Ağ / Web : {scheme}://{lan_ip()}:{port}")
+        print(f"  İzlenen klasör : {app.watcher.dir}")
+        print(f"  TEST MODU      : {'AÇIK' if app.mailer.test_modu() else 'KAPALI (CANLI)'}")
+        if settings.smtp_eksikler:
+            print(f"  UYARI: SMTP ayarları eksik -> {', '.join(settings.smtp_eksikler)}")
+        print("=" * 64)
 
     blocking = False
     if settings.bool("PENCERE_AC") and "--pencere-yok" not in sys.argv:
