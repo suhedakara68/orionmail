@@ -56,7 +56,13 @@
     view: "pending",
     seg: "",
     q: "",
+    month: "",
+    day: "",
+    date: "",
     items: [],
+    historyRows: [],
+    fileRows: [],
+    summaryData: null,
     selectedId: null,
     detail: null,
     checked: new Set(),
@@ -359,6 +365,80 @@
     return `<span class="tag">Vade ${esc(it.vade_fmt)}</span>`;
   }
 
+  /* ---------------- Ortak Ay / Gün / Tarih Filtre Yardımcıları ---------------- */
+  const AY_SIRASI = { OCAK: 1, ŞUBAT: 2, SUBAT: 2, MART: 3, NİSAN: 4, NISAN: 4, MAYIS: 5, HAZİRAN: 6, HAZIRAN: 6, TEMMUZ: 7, AĞUSTOS: 8, AGUSTOS: 8, EYLÜL: 9, EYLUL: 9, EKİM: 10, EKIM: 10, KASIM: 11, ARALIK: 12 };
+
+  function localIsoDate(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function toIsoDate(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    let m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+    m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    return "";
+  }
+
+  function monthSortScore(lbl) {
+    const u = String(lbl || "").trim().toLocaleUpperCase("tr");
+    const ym = u.match(/(20\d{2})/);
+    const y = ym ? Number(ym[1]) : 0;
+    const tok = u.split(/\s+/)[0] || "";
+    const ay = AY_SIRASI[tok] || 0;
+    return y * 100 + ay;
+  }
+
+  function refreshMonthOptions(records, getMonth) {
+    const sel = $("#filterMonth");
+    if (!sel) return;
+    const set = new Set();
+    (records || []).forEach((r) => {
+      const m = String(getMonth(r) || "").trim().toLocaleUpperCase("tr");
+      if (m && m !== "—") set.add(m);
+    });
+    if (S.month) set.add(S.month);
+    const opts = Array.from(set).sort((a, b) => monthSortScore(b) - monthSortScore(a) || a.localeCompare(b, "tr"));
+    sel.innerHTML = `<option value="">📅 Tüm Aylar</option>` +
+      opts.map((m) => `<option value="${esc(m)}">📅 ${esc(m)}</option>`).join("");
+    sel.value = S.month || "";
+  }
+
+  function matchPeriodAndDate(donem, dateCandidates) {
+    if (S.month) {
+      const d = String(donem || "").trim().toLocaleUpperCase("tr");
+      if (d !== S.month && !d.includes(S.month)) return false;
+    }
+    if (S.date || S.day) {
+      const isos = (dateCandidates || []).map(toIsoDate).filter(Boolean);
+      if (!isos.length) return false;
+      if (S.date) return isos.includes(S.date);
+      const today = localIsoDate(0);
+      if (S.day === "today") return isos.includes(today);
+      if (S.day === "yesterday") return isos.includes(localIsoDate(-1));
+      if (S.day === "week") {
+        const minD = localIsoDate(-6);
+        return isos.some((x) => x >= minD && x <= today);
+      }
+    }
+    return true;
+  }
+
+  function syncFilterBarUi() {
+    $("#searchClearBtn")?.classList.toggle("hidden", !S.q);
+    $("#filterDateControls")?.classList.toggle("hidden", S.view === "rehber");
+    const hasFilter = !!(S.q || S.month || S.day || S.date);
+    $("#btnClearFilters")?.classList.toggle("hidden", !hasFilter);
+    $$("#dayPills button").forEach((b) => b.classList.toggle("active", (b.getAttribute("data-day") || "") === (S.date ? "__none__" : S.day)));
+  }
+
   /* ---------------- Liste ---------------- */
   function filteredItems() {
     const q = S.q.trim().toLocaleLowerCase("tr");
@@ -368,8 +448,9 @@
           if (!["Gönderildi", "Test Gönderildi"].includes(it.durum)) return false;
         } else if (it.durum !== S.seg) return false;
       }
+      if (!matchPeriodAndDate(it.donem, [it.created_at, it.gonderim_zamani, it.vade])) return false;
       if (!q) return true;
-      const hay = `${it.vkn || ""} ${it.firma_adi || ""} ${it.pdf_unvan || ""} ${it.dosya_adi || ""} ${it.konu || ""} ${it.donem || ""} ${it.ana_mail || ""} ${it.ozel_not || ""}`.toLocaleLowerCase("tr");
+      const hay = `${it.vkn || ""} ${it.firma_adi || ""} ${it.pdf_unvan || ""} ${it.dosya_adi || ""} ${it.konu || ""} ${it.donem || ""} ${it.ana_mail || ""} ${it.toplam_metin || ""} ${it.ozel_not || ""}`.toLocaleLowerCase("tr");
       return hay.includes(q);
     });
   }
@@ -534,17 +615,30 @@
 
         <div class="card">
           <h4>
-            <span>${d.tur === "MANUEL" ? "Ek Dosya Bilgisi" : "Ek Dosya Bilgisi (THK Fişi)"}</span>
+            <span>${d.tur === "MANUEL" ? "Ek Dosya Bilgisi" : (d.ekler && d.ekler.length > 1 ? `Ek Dosyalar (${d.ekler.length} Belge)` : "Ek Dosya Bilgisi (THK Fişi)")}</span>
             <span class="sp"></span>
           </h4>
-          <div class="pdf-row">
-            <div class="pdf-icon">${d.ek_var ? (d.tur === "MANUEL" ? "PDF" : "THK") : "—"}</div>
-            <div style="flex:1;min-width:0">
-              <div class="name">${esc(d.dosya_adi)}</div>
-              <div class="muted small">${d.ek_var ? (d.tur === "MANUEL" ? "Ek dosya mail ekine bağlandı" : "THK (Tahakkuk Fişi) mail ekine otomatik bağlandı") : (d.tur === "MANUEL" || d.tur === "SON_GUN" ? "Eksiz hatırlatma / bilgilendirme" : "THK EK DOSYASI BULUNAMADI!")}</div>
-            </div>
-            ${d.ek_var ? `<a class="btn capsule small" href="/api/items/${d.id}/pdf" target="_blank" rel="noopener">${d.tur === "MANUEL" ? "Eki Aç" : "THK Aç"}</a>` : ""}
-          </div>
+          ${(d.ekler && d.ekler.length > 1)
+            ? d.ekler.map((ek) => {
+                const isXls = /\.xlsx?$/i.test(ek.ad || "");
+                const iconTxt = ek.tur || (isXls ? "XLS" : "PDF");
+                return `<div class="pdf-row" style="margin-bottom:6px">
+                  <div class="pdf-icon">${esc(iconTxt)}</div>
+                  <div style="flex:1;min-width:0">
+                    <div class="name">${esc(ek.ad)}</div>
+                    <div class="muted small">${ek.mevcut ? "Mail ekine otomatik bağlandı" : "Dosya bulunamadı!"}</div>
+                  </div>
+                  ${ek.mevcut ? `<a class="btn capsule small" href="/api/items/${d.id}/pdf?idx=${ek.idx}" target="_blank" rel="noopener">${isXls ? "İndir" : "Aç"}</a>` : ""}
+                </div>`;
+              }).join("")
+            : `<div class="pdf-row">
+                <div class="pdf-icon">${d.ek_var ? (d.tur === "MANUEL" ? "PDF" : "THK") : "—"}</div>
+                <div style="flex:1;min-width:0">
+                  <div class="name">${esc(d.dosya_adi)}</div>
+                  <div class="muted small">${d.ek_var ? (d.tur === "MANUEL" ? "Ek dosya mail ekine bağlandı" : "THK (Tahakkuk Fişi) mail ekine otomatik bağlandı") : (d.tur === "MANUEL" || d.tur === "SON_GUN" ? "Eksiz hatırlatma / bilgilendirme" : "THK EK DOSYASI BULUNAMADI!")}</div>
+                </div>
+                ${d.ek_var ? `<a class="btn capsule small" href="/api/items/${d.id}/pdf" target="_blank" rel="noopener">${d.tur === "MANUEL" ? "Eki Aç" : "THK Aç"}</a>` : ""}
+              </div>`}
           <div class="kv">
             <div>Onay Kaynağı</div><div>${esc(d.onay_kaynak || "—")} ${d.onay_zamani ? "(" + esc(d.onay_zamani.replace("T", " ")) + ")" : ""}</div>
             <div>Gönderim Durumu</div><div>${esc(d.gonderim_engeli || (d.gonderim_zamani ? "Gönderildi: " + d.gonderim_zamani.replace("T", " ") : "Gönderime uygun"))}</div>
@@ -751,10 +845,19 @@
   }
 
   /* ---------------- Tablo Görünümleri (Geçmiş & Rehber) ---------------- */
-  async function renderHistory() {
-    const rows = await api("/api/history");
+  async function renderHistory(fetchData = true) {
+    if (fetchData || !S.historyRows.length) {
+      S.historyRows = await api("/api/history");
+    }
+    const rows = S.historyRows;
+    refreshMonthOptions(rows, (r) => r.donem);
+    syncFilterBarUi();
     const q = S.q.trim().toLocaleLowerCase("tr");
-    const flt = rows.filter((r) => !q || `${r.vkn} ${r.musteri} ${r.konu} ${r.donem} ${r.ana_alici} ${r.dosya} ${r.durum}`.toLocaleLowerCase("tr").includes(q));
+    const flt = rows.filter((r) => {
+      if (!matchPeriodAndDate(r.donem, [r.zaman])) return false;
+      if (!q) return true;
+      return `${r.vkn} ${r.musteri} ${r.konu} ${r.donem} ${r.ana_alici} ${r.cc || ""} ${r.mail_konu || ""} ${r.tutar || ""} ${r.dosya} ${r.durum}`.toLocaleLowerCase("tr").includes(q);
+    });
     $("#tablePane").innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
         <div class="stat-row" style="margin-bottom:0">
@@ -848,21 +951,33 @@
         <div style="margin-bottom:10px;font-size:13px">
           <span class="small muted">Konu:</span> <b>${esc(h.mail_konu || "—")}</b>
         </div>
-        ${h.dosya ? `<div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:var(--fill-2)">
-          <span class="small">📎 <b>${esc(h.dosya)}</b></span>
-          ${h.ek_var ? `<a class="btn small primary" href="/api/history/${h.id}/pdf" target="_blank" rel="noopener">PDF Önizle / Aç</a>` : `<span class="small muted">Ek arşivi yok</span>`}
-        </div>` : ""}
+        ${(h.ekler && h.ekler.length > 1)
+          ? `<div style="margin-bottom:12px;display:flex;flex-direction:column;gap:6px">
+              ${h.ekler.map((ek) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-radius:10px;background:var(--fill-2)">
+                <span class="small">📎 <span class="tag">${esc(ek.tur || "EK")}</span> <b>${esc(ek.ad)}</b></span>
+                ${ek.mevcut ? `<a class="btn small primary" href="/api/history/${h.id}/pdf?idx=${ek.idx}" target="_blank" rel="noopener">${/\.xlsx?$/i.test(ek.ad || "") ? "İndir" : "Aç"}</a>` : `<span class="small muted">Ek arşivi yok</span>`}
+              </div>`).join("")}
+            </div>`
+          : (h.dosya ? `<div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:var(--fill-2)">
+            <span class="small">📎 <b>${esc(h.dosya)}</b></span>
+            ${h.ek_var ? `<a class="btn small primary" href="/api/history/${h.id}/pdf" target="_blank" rel="noopener">PDF Önizle / Aç</a>` : `<span class="small muted">Ek arşivi yok</span>`}
+          </div>` : "")}
         ${bodyHtml}
       `, [{ label: "Kapat", cls: "primary" }]);
     } catch (e) { toast(e.message, true); }
   }
 
-  async function renderSummary() {
-    const data = await api("/api/summary");
+  async function renderSummary(fetchData = true) {
+    if (fetchData || !S.summaryData) {
+      S.summaryData = await api("/api/summary");
+    }
+    const data = S.summaryData;
     const oz = data.ozet || {};
     const kayitlar = data.kayitlar || [];
     const gelmeyen = data.gelmeyen_musteriler || [];
     const konuOzet = data.konu_ozet || [];
+    refreshMonthOptions(kayitlar, (r) => r.donem);
+    syncFilterBarUi();
     const q = S.q.trim().toLocaleLowerCase("tr");
 
     const tab = S.summaryTab || "all";
@@ -900,8 +1015,9 @@
         if (tab === "bekliyor" && r.kategori === "gonderildi") return false;
         if (tab === "eksik" && r.kategori !== "eksik") return false;
         if (konuFlt && (r.konu || "").toUpperCase() !== konuFlt) return false;
+        if (!matchPeriodAndDate(r.donem, [r.zaman, r.vade])) return false;
         if (!q) return true;
-        return `${r.firma} ${r.vkn} ${r.konu} ${r.donem} ${r.alici} ${r.cc} ${r.durum} ${r.eksik_detay} ${r.dosya}`.toLocaleLowerCase("tr").includes(q);
+        return `${r.firma} ${r.vkn} ${r.konu} ${r.donem} ${r.alici} ${r.cc} ${r.tutar_metin || ""} ${r.durum} ${r.eksik_detay} ${r.dosya}`.toLocaleLowerCase("tr").includes(q);
       });
       bodyHtml = `
         <div class="table-card">
@@ -1004,7 +1120,7 @@
     $$("[data-sum-tab]", $("#tablePane")).forEach((b) => {
       b.addEventListener("click", () => {
         S.summaryTab = b.getAttribute("data-sum-tab");
-        renderSummary();
+        renderSummary(false);
       });
     });
     $$("[data-sum-konu]", $("#tablePane")).forEach((tr) => {
@@ -1012,12 +1128,12 @@
         const k = tr.getAttribute("data-sum-konu");
         S.summaryKonu = S.summaryKonu === k ? "" : k;
         if (S.summaryTab === "gelmeyen") S.summaryTab = "all";
-        renderSummary();
+        renderSummary(false);
       });
     });
     $("#btnClearKonu")?.addEventListener("click", () => {
       S.summaryKonu = "";
-      renderSummary();
+      renderSummary(false);
     });
     $$("[data-sum-open]", $("#tablePane")).forEach((tr) => {
       tr.addEventListener("click", async () => {
@@ -1029,10 +1145,19 @@
     });
   }
 
-  async function renderProcessed() {
-    const rows = await api("/api/files");
+  async function renderProcessed(fetchData = true) {
+    if (fetchData || !S.fileRows.length) {
+      S.fileRows = await api("/api/files");
+    }
+    const rows = S.fileRows;
+    refreshMonthOptions(rows, (r) => r.donem);
+    syncFilterBarUi();
     const q = S.q.trim().toLocaleLowerCase("tr");
-    const flt = rows.filter((r) => !q || `${r.path} ${r.vkn || ""} ${r.firma_adi || ""} ${r.sonuc || ""} ${r.durum || ""}`.toLocaleLowerCase("tr").includes(q));
+    const flt = rows.filter((r) => {
+      if (!matchPeriodAndDate(r.donem, [r.processed_at])) return false;
+      if (!q) return true;
+      return `${r.path} ${r.vkn || ""} ${r.firma_adi || ""} ${r.konu || ""} ${r.donem || ""} ${r.sonuc || ""} ${r.durum || ""}`.toLocaleLowerCase("tr").includes(q);
+    });
     $("#tablePane").innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
         <div class="stat-row" style="margin-bottom:0">
@@ -1400,6 +1525,7 @@
     $("#detailPane").classList.toggle("hidden", isTable);
     $("#tablePane").classList.toggle("hidden", !isTable);
     $("#segment").classList.toggle("hidden", isTable);
+    syncFilterBarUi();
 
     await reloadView(true);
   }
@@ -1413,11 +1539,13 @@
   async function reloadView(keepSelection = true) {
     const st = await reloadState();
     S.lastVersion = st.version;
-    if (S.view === "sent") return renderHistory();
-    if (S.view === "rehber") return renderRehber();
-    if (S.view === "processed") return renderProcessed();
-    if (S.view === "summary") return renderSummary();
+    if (S.view === "sent") return renderHistory(true);
+    if (S.view === "rehber") { syncFilterBarUi(); return renderRehber(); }
+    if (S.view === "processed") return renderProcessed(true);
+    if (S.view === "summary") return renderSummary(true);
     S.items = await api(`/api/items?view=${encodeURIComponent(S.view)}`);
+    refreshMonthOptions(S.items, (it) => it.donem);
+    syncFilterBarUi();
     renderList();
     if (keepSelection && S.selectedId && S.items.some((x) => x.id === S.selectedId)) {
       const d = await api(`/api/items/${S.selectedId}`);
@@ -1475,13 +1603,50 @@
   });
   $$("#segment button")[0].classList.add("active");
 
+  function rerenderActiveFilters() {
+    syncFilterBarUi();
+    if (S.view === "sent") renderHistory(false);
+    else if (S.view === "rehber") renderRehber();
+    else if (S.view === "processed") renderProcessed(false);
+    else if (S.view === "summary") renderSummary(false);
+    else renderList();
+  }
+
   $("#search").addEventListener("input", (e) => {
     S.q = e.target.value;
-    if (S.view === "sent") renderHistory();
-    else if (S.view === "rehber") renderRehber();
-    else if (S.view === "processed") renderProcessed();
-    else if (S.view === "summary") renderSummary();
-    else renderList();
+    rerenderActiveFilters();
+  });
+  $("#searchClearBtn")?.addEventListener("click", () => {
+    S.q = "";
+    if ($("#search")) $("#search").value = "";
+    rerenderActiveFilters();
+  });
+  $("#filterMonth")?.addEventListener("change", (e) => {
+    S.month = e.target.value;
+    rerenderActiveFilters();
+  });
+  $("#dayPills")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-day]");
+    if (!b) return;
+    S.day = b.getAttribute("data-day") || "";
+    S.date = "";
+    if ($("#filterDate")) $("#filterDate").value = "";
+    rerenderActiveFilters();
+  });
+  $("#filterDate")?.addEventListener("change", (e) => {
+    S.date = e.target.value || "";
+    if (S.date) S.day = "";
+    rerenderActiveFilters();
+  });
+  $("#btnClearFilters")?.addEventListener("click", () => {
+    S.q = "";
+    S.month = "";
+    S.day = "";
+    S.date = "";
+    if ($("#search")) $("#search").value = "";
+    if ($("#filterMonth")) $("#filterMonth").value = "";
+    if ($("#filterDate")) $("#filterDate").value = "";
+    rerenderActiveFilters();
   });
 
   $("#list").addEventListener("click", (e) => {

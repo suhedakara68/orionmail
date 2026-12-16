@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/app.css?v=5">
+  <link rel="stylesheet" href="/app.css?v=6">
 </head>
 <body>
   <!-- Şık Kullanıcı Adı & Şifre Giriş Ekranı -->
@@ -114,7 +114,6 @@
           </div>
         </div>
         <div class="tb-right">
-          <div class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="Müşteri, mail, VKN ara..."></div>
           <button class="btn capsule" id="btnScan" title="Tahakkuk ve Ay Klasörlerini Tara"><i data-icon="folder"></i><span>Klasörü Tara</span></button>
           <button class="btn danger-soft" id="btnLastDay" title="Tüm aktif mükelleflere vergi ödemesi Son Gün Çağrısı hazırla"><i data-icon="bell"></i><span>Son Gün Çağrısı</span></button>
           <button class="btn capsule" id="btnRefresh" title="Yenile"><i data-icon="refresh"></i><span>Yenile</span></button>
@@ -124,6 +123,28 @@
           <button class="btn primary" id="btnSend"><i data-icon="paperplane"></i><span>Onaylananları Gönder</span><b id="approvedCount" class="pill"></b></button>
         </div>
       </header>
+
+      <!-- Birleşik Şık Arama, Ay ve Gün/Tarih Filtre Çubuğu (Tüm Sayfalarda) -->
+      <section class="filter-strip glass" id="filterStrip">
+        <div class="filter-search">
+          <i data-icon="search"></i>
+          <input id="search" type="search" placeholder="Müşteri adı, VKN, mail, dosya veya tutar ara...">
+          <button type="button" class="filter-clear-x hidden" id="searchClearBtn" title="Aramayı temizle">×</button>
+        </div>
+        <div class="filter-controls" id="filterDateControls">
+          <select id="filterMonth" class="filter-select" title="Ay / Dönem Filtresi">
+            <option value="">📅 Tüm Aylar</option>
+          </select>
+          <div class="day-pills" id="dayPills">
+            <button type="button" data-day="" class="active">Tüm Günler</button>
+            <button type="button" data-day="today">Bugün</button>
+            <button type="button" data-day="yesterday">Dün</button>
+            <button type="button" data-day="week">Son 7 Gün</button>
+          </div>
+          <input id="filterDate" type="date" class="filter-date" title="Belirli bir güne göre filtrele">
+        </div>
+        <button type="button" class="btn small danger-soft hidden" id="btnClearFilters">Filtreleri Sıfırla</button>
+      </section>
 
       <div id="banners" class="banners"></div>
 

@@ -11,14 +11,17 @@ Masaüstü penceresi:
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -50,19 +53,49 @@ def pencere_ac(url: str) -> bool:
     edge = _edge_yolu()
     if edge:
         profil = settings.path("DATA_DIR") / "edge_profil"
-        subprocess.Popen([edge, f"--app={url}", "--window-size=1440,900",
-                          f"--user-data-dir={profil}", "--no-first-run"])
+        flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if sys.platform == "win32" else 0
+        subprocess.Popen(
+            [edge, f"--app={url}", "--window-size=1440,900",
+             f"--user-data-dir={profil}", "--no-first-run"],
+            close_fds=True,
+            creationflags=flags,
+        )
     else:
         webbrowser.open(url)
     return False
 
 
-def _port_acik_mi(port: int) -> bool:
+def _sunucu_saglikli_mi(port: int, scheme: str = "http") -> bool:
+    """Portta gerçekten canlı ve yanıt veren bir OrionMail HTTP sunucusu var mı kontrol eder."""
+    url = f"{scheme}://127.0.0.1:{port}/api/state"
+    ctx = ssl._create_unverified_context() if scheme == "https" else None
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.6):
-            return True
-    except OSError:
+        with urllib.request.urlopen(url, timeout=0.5, context=ctx) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8"))
+            return isinstance(data, dict) and ("sayilar" in data or "rol" in data)
+    except Exception:
         return False
+
+
+def _aktif_orion_portu(base_port: int, scheme: str) -> int | None:
+    """Çalışan sağlıklı OrionMail portunu bulur (zombi/yanıt vermeyen soketleri atlar)."""
+    adaylar: list[int] = []
+    port_file = settings.path("DATA_DIR") / "active_port.txt"
+    if port_file.exists():
+        try:
+            p = int(port_file.read_text(encoding="utf-8").strip())
+            if 1 <= p <= 65535:
+                adaylar.append(p)
+        except (OSError, ValueError):
+            pass
+    if base_port not in adaylar:
+        adaylar.append(base_port)
+    for p in adaylar:
+        if _sunucu_saglikli_mi(p, scheme):
+            return p
+    return None
 
 
 def main() -> None:
@@ -70,10 +103,11 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001
         pass
-    port = settings.int("PORT", 8765)
+    base_port = settings.int("PORT", 8765)
     scheme = "https" if settings.get("SSL_CERT") else "http"
-    yerel_url = f"{scheme}://127.0.0.1:{port}"
-    if _port_acik_mi(port):
+    canli_port = _aktif_orion_portu(base_port, scheme)
+    if canli_port is not None:
+        yerel_url = f"{scheme}://127.0.0.1:{canli_port}"
         if sys.stdout is not None:
             print(f"OrionMail zaten çalışıyor ({yerel_url}) – mevcut pencere açılıyor...")
         if "--pencere-yok" not in sys.argv:
@@ -84,7 +118,19 @@ def main() -> None:
     app = App()
     app.rehber.yukle_gerekirse()
     httpd = server.calistir(app)
+    port = getattr(app, "dinlenen_port", base_port)
+    yerel_url = f"{scheme}://127.0.0.1:{port}"
+    port_file = settings.path("DATA_DIR") / "active_port.txt"
+    try:
+        port_file.parent.mkdir(parents=True, exist_ok=True)
+        port_file.write_text(str(port), encoding="utf-8")
+    except OSError:
+        pass
     threading.Thread(target=httpd.serve_forever, daemon=True, name="http").start()
+    for _ in range(30):
+        if _sunucu_saglikli_mi(port, scheme):
+            break
+        time.sleep(0.1)
     # Ağır klasör tarama ve senkron işlemleri pencere açılışını bloklamadan arka planda başlar
     app.baslat()
 
@@ -111,8 +157,14 @@ def main() -> None:
         pass
     finally:
         log.info("Kapatılıyor...")
+        try:
+            if port_file.exists() and port_file.read_text(encoding="utf-8").strip() == str(port):
+                port_file.unlink()
+        except OSError:
+            pass
         app.durdur()
         httpd.shutdown()
+        httpd.server_close()
 
 
 if __name__ == "__main__":

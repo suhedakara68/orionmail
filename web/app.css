@@ -538,8 +538,58 @@ i[data-icon] svg { width: 100%; height: 100%; display: block; }
 .draft-edit-box { padding: 12px 16px; display: grid; gap: 10px; border-top: 1px solid var(--sep); }
 .draft-edit-box textarea { min-height: 220px; font: 13.5px/1.55 var(--font); padding: 10px; border-radius: 10px; border: 1px solid var(--sep); background: var(--surface); color: var(--text); }
 
+/* ---------------- Birleşik Arama, Ay & Gün/Tarih Filtre Çubuğu ---------------- */
+.filter-strip {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px;
+  padding: 10px 16px; border-bottom: 1px solid var(--sep);
+  background: var(--surface-2);
+}
+.filter-search {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  flex: 1 1 280px; min-width: 220px; height: 36px; padding: 0 12px;
+  background: var(--surface); border: 1px solid var(--sep); border-radius: 11px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  transition: border-color .15s, box-shadow .15s;
+}
+.filter-search:focus-within {
+  border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0,122,255,.14);
+}
+.filter-search i { width: 15px; height: 15px; color: var(--accent); flex: none; }
+.filter-search input {
+  border: 0; outline: 0; background: transparent; font: inherit; font-size: 13.5px;
+  color: var(--text); width: 100%; min-width: 120px;
+}
+.filter-clear-x {
+  border: 0; background: var(--fill); color: var(--text-2); width: 20px; height: 20px;
+  border-radius: 50%; cursor: pointer; font-size: 14px; line-height: 1; display: grid; place-items: center;
+}
+.filter-clear-x:hover { background: var(--fill-2); color: var(--text); }
+.filter-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.filter-select, .filter-date {
+  height: 36px; padding: 0 11px; border-radius: 11px; border: 1px solid var(--sep);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600;
+  cursor: pointer; outline: none; box-shadow: 0 1px 2px rgba(0,0,0,.04);
+}
+.filter-select:focus, .filter-date:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0,122,255,.14);
+}
+.day-pills {
+  display: inline-flex; align-items: center; background: var(--fill); padding: 3px; border-radius: 11px; gap: 2px;
+}
+.day-pills button {
+  border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; font-weight: 600;
+  padding: 5px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; transition: all .14s;
+}
+.day-pills button:hover { color: var(--text); }
+.day-pills button.active {
+  background: var(--surface); color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04);
+}
+
 @media (max-width: 820px) {
   .c-row.two-col, .c-row.template-bar { grid-template-columns: 1fr; }
   .compose-backdrop { padding: 0; }
   .compose-window { width: 100%; height: 100%; max-height: 100%; border-radius: 0; }
+  .filter-strip { padding: 8px 12px; }
+  .day-pills { overflow-x: auto; max-width: 100%; }
 }

@@ -29,7 +29,10 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from .utils import (fold, parse_money, parse_date, ilk_is_gunu, MONEY_RE, DATE_RE, ay_no, ay_adi, fmt_money)
+from .utils import (
+    fold, parse_money, parse_date, ilk_is_gunu, sgk_vade_hesapla,
+    MONEY_RE, DATE_RE, ay_no, ay_adi, fmt_money,
+)
 
 # ----------------------------------------------------------------------------
 # Bilinen vergi kodları (GİB vergi kodu listesi). Etiket PDF'te yazan addan
@@ -744,6 +747,12 @@ def _sonlandir(s: ParseSonuc) -> None:
                 s.vade = duz.isoformat()
         except ValueError:
             pass
+    if s.konu == "SGK" and not s.vade:
+        yil = s.donem_yil or s.dosya.donem_yil
+        ay = s.donem_ay_bit or s.donem_ay_bas or s.dosya.donem_ay
+        sv = sgk_vade_hesapla(yil, ay)
+        if sv:
+            s.vade = sv.isoformat()
     pdf_top = parse_money(s.toplam_pdf)
     # Aynı vergi kodunda hem 'HESAPLANAN KDV / MATRAHI' ara satırı hem de 'ÖDENMESİ GEREKEN' net satırı varsa ara satırı çıkar
     if len(s.kalemler) > 1:

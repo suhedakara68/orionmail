@@ -15,6 +15,7 @@ from pathlib import Path
 from .config import settings
 from .db import DB
 from .processor import Processor
+from .sgk_paket import sgk_klasoru_mu
 
 log = logging.getLogger("orion.watcher")
 
@@ -40,7 +41,12 @@ class Watcher:
             if not d.exists():
                 d.mkdir(parents=True, exist_ok=True)
             it = d.rglob("*") if self.recursive else d.glob("*")
-            out.extend(p for p in it if p.is_file() and p.suffix.lower() == ".pdf" and not p.name.startswith("~$"))
+            for p in it:
+                if not p.is_file() or p.name.startswith("~$"):
+                    continue
+                suf = p.suffix.lower()
+                if suf == ".pdf" or (suf in (".xlsx", ".xls") and sgk_klasoru_mu(p) is not None):
+                    out.append(p)
         return out
 
     def tara(self, hemen: bool = False) -> int:

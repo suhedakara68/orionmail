@@ -18,11 +18,12 @@ from pathlib import Path
 
 from . import composer
 from .config import settings
-from .db import DB
+from .db import DB, ekler_listesi
 from .pdf_parser import (
-    ParseSonuc, parse_pdf, parse_yol, pdf_metni, tahakkuk_disi_mi, KONU_BEKLENEN_KOD, _sonlandir,
+    DosyaAdi, Kalem, ParseSonuc, parse_pdf, parse_yol, pdf_metni, tahakkuk_disi_mi, KONU_BEKLENEN_KOD, _sonlandir,
 )
 from .rehber import Rehber, Musteri, unvan_benzerligi, kisa_kod_uyumu
+from .sgk_paket import sgk_klasoru_mu, sgk_mail_taslagi, sgk_paket_analiz
 from .utils import sha256_file, parse_money, fmt_money, now_iso, fold
 
 log = logging.getLogger("orion.processor")
@@ -44,9 +45,12 @@ class Processor:
     # Dosya alma
     # ==================================================================
     def dosya_isle(self, path: Path) -> int | None:
-        """Yeni PDF'i işler, kuyruğa ekler. Aynı içerik zaten kuyruktaysa yeni satır açmaz."""
+        """Yeni PDF veya SGK paket dosyasını işler, kuyruğa ekler."""
         path = Path(path)
         with self._lock:
+            sgk_klasor = sgk_klasoru_mu(path)
+            if sgk_klasor is not None:
+                return self.sgk_paketi_isle(sgk_klasor)
             try:
                 sha = sha256_file(path)
             except (PermissionError, OSError) as e:
@@ -107,6 +111,212 @@ class Processor:
             self._dosya_kaydet(path, st, sha, item_id, item["durum"])
             log.info("Kuyruğa eklendi #%s %s -> %s (%s)", item_id, p.dosya_adi, item["durum"], item["senaryo"])
             return item_id
+
+    def sgk_paketi_isle(
+        self,
+        klasor: Path,
+        ek_tamamlama: bool = False,
+        mevcut_item_id: int | None = None,
+        zorunlu_yeni: bool = False,
+    ) -> int | None:
+        """Bir müşteri SGK klasöründeki tüm belgeleri tek pakette işler (Tahakkuk + Hizmet + Pusula + Bordro)."""
+        klasor = Path(klasor)
+        with self._lock:
+            watch_dirs = settings.watch_dirs()
+            watch_dir = next((d for d in watch_dirs if d.resolve() in klasor.resolve().parents), watch_dirs[0])
+            paket = sgk_paket_analiz(klasor, watch_dir=watch_dir)
+            dosyalar = paket["dosyalar"]
+            if not dosyalar:
+                return None
+
+            def _tum_dosyalari_kaydet(item_id: int | None, sonuc: str) -> None:
+                for d in dosyalar:
+                    try:
+                        st = d["yol"].stat()
+                        self._dosya_kaydet(d["yol"], st, d["sha256"], item_id, sonuc)
+                    except OSError:
+                        pass
+
+            if not paket["tahakkuklar"]:
+                _tum_dosyalari_kaydet(None, "SGK Tahakkuk Fişi bekleniyor")
+                return None
+
+            paket_sha = paket["paket_sha256"]
+            if not mevcut_item_id and not zorunlu_yeni:
+                ayni_sha = self.db.one("SELECT id FROM items WHERE sha256=? AND tur='TAHAKKUK'", (paket_sha,))
+                if ayni_sha:
+                    _tum_dosyalari_kaydet(ayni_sha["id"], "Mükerrer SGK paketi – mevcut kayıt")
+                    return ayni_sha["id"]
+                gonderilmis = self.db.one(
+                    "SELECT id, zaman FROM history WHERE durum IN ('Gönderildi','WhatsApp Gönderildi') "
+                    "AND sha256=? AND sha256<>''",
+                    (paket_sha,),
+                )
+                if gonderilmis:
+                    _tum_dosyalari_kaydet(None, f"Daha önce gönderildi ({gonderilmis['zaman'][:10]}) – tekrar atılmaz")
+                    return None
+
+            # Rehber eşleştirme
+            vkn = paket.get("vkn") or ""
+            m: Musteri | None = None
+            u: list[dict] = []
+            adaylar = self.rehber.bul_vkn(vkn) if vkn else []
+            if len(adaylar) > 1:
+                u.append(_u("KRITIK", f"VKN rehberde birden fazla kayıtla eşleşti ({len(adaylar)})"))
+            if adaylar:
+                m = adaylar[0]
+            else:
+                kk = (
+                    self.rehber.bul_klasor(paket["klasor_adi"])
+                    or self.rehber.bul_kisa_kod(paket["klasor_adi"])
+                    or (self.rehber.bul_unvan(paket["unvan"], paket["klasor_adi"], esik=0.55) if paket.get("unvan") else [])
+                )
+                if kk:
+                    m = kk[0]
+                    unvan_ok = bool(paket.get("unvan")) and unvan_benzerligi(m.firma, paket["unvan"]) >= settings.float("UNVAN_ESIK", 0.5)
+                    tckn_ve_isim_ok = bool(vkn) and len(vkn) == 11 and len(m.vkn) == 10 and unvan_ok
+                    if tckn_ve_isim_ok:
+                        u.append(_u("BILGI", f"TCKN ({vkn}) – isim/unvan üzerinden rehberdeki VKN ({m.vkn}) ile eşleşti"))
+                    elif unvan_ok:
+                        u.append(_u("BILGI", f"SGK paketi klasör/ünvan ({m.firma}) ile eşleşti"))
+                    else:
+                        u.append(_u("KRITIK", f"Yalnızca klasör/ünvan benzerliği ile eşleşti ({m.firma}); kontrol edin"))
+                else:
+                    if self.rehber.hata:
+                        u.append(_u("ENGEL", self.rehber.hata))
+                    u.append(_u("ENGEL", f"SGK klasöründeki müşteri ({paket['unvan'] or paket['klasor_adi']}) rehberde bulunamadı"))
+
+            if m:
+                for w in m.uyarilar:
+                    if w.startswith("Pasif"):
+                        u.append(_u("KRITIK", f"PASİF mükellef – gönderim engelli. Not: {m.not_ or '-'}"))
+                    elif w.startswith("Ana mail"):
+                        u.append(_u("ENGEL", w))
+                    elif w.startswith("Bozuk CC"):
+                        u.append(_u("KRITIK", w + " (bozuk adresler gönderime eklenmez)"))
+                    elif not w.startswith("VKN Eksik"):
+                        u.append(_u("BILGI", w))
+                if m.emel_notu:
+                    u.append(_u("BILGI", f"Personel notu: {m.not_ or m.firma}"))
+                if m.not_ and "DIKKAT" in fold(m.not_) and m.aktif:
+                    u.append(_u("KRITIK", f"Rehber notu: {m.not_}"))
+
+            if not paket.get("vade"):
+                u.append(_u("KRITIK", "SGK son ödeme tarihi (vade) hesaplanamadı"))
+
+            # Tüm belgeleri arşivle ve ek listesi oluştur
+            ekler_list = []
+            for d in dosyalar:
+                arsiv = self._arsivle(d["yol"], d["sha256"], d["ad"])
+                ekler_list.append({"yol": str(arsiv), "ad": d["ad"], "tur": d["tur"]})
+
+            vkn_etkin = (m.vkn if m and m.vkn else "") or vkn
+            donem = paket.get("donem") or "SGK"
+            prefix = "SGK_TAMAMLAMA" if ek_tamamlama else "TAHAKKUK"
+            dup_key = f"{prefix}|{vkn_etkin}|SGK|{donem}|{paket['toplam_sgk_metin']}"
+
+            hedef_id = mevcut_item_id
+            if hedef_id is None and not zorunlu_yeni:
+                # Aynı klasör veya VKN+dönem için henüz gönderilmemiş bekleyen SGK kaydı varsa güncelle
+                bekleyen = self.db.one(
+                    "SELECT id FROM items WHERE tur='TAHAKKUK' AND konu='SGK' "
+                    "AND durum NOT IN ('Gönderildi','Reddedildi') "
+                    "AND (kaynak_yol=? OR (vkn<>'' AND vkn=? AND donem=?)) ORDER BY id DESC LIMIT 1",
+                    (str(klasor), vkn_etkin, donem),
+                )
+                if bekleyen:
+                    hedef_id = bekleyen["id"]
+
+            if not ek_tamamlama and not zorunlu_yeni:
+                onceki = self.db.daha_once_gonderildi(dup_key, paket_sha)
+                if onceki and onceki.get("item_id") != hedef_id:
+                    if hedef_id is not None:
+                        u.append(_u("KRITIK", f"MÜKERRER: Bu SGK paketi {onceki['zaman'][:16].replace('T', ' ')} tarihinde gönderilmiş"))
+                    else:
+                        _tum_dosyalari_kaydet(None, f"Daha önce gönderildi ({onceki['zaman'][:10]} – {onceki['ana_alici']}) – tekrar atılmaz")
+                        return None
+
+            seviyeler = {x["seviye"] for x in u}
+            seviye = "ENGEL" if "ENGEL" in seviyeler else "KRITIK" if "KRITIK" in seviyeler else \
+                "BILGI" if "BILGI" in seviyeler else "OK"
+            durum = {"ENGEL": "Engelli", "KRITIK": "Kontrol Gerekli"}.get(seviye, "Hazır")
+
+            firma_adi = m.mail_firma_adi if m else (paket["unvan"] or paket["klasor_adi"])
+            mail = sgk_mail_taslagi(paket, firma_adi, ek_tamamlama=ek_tamamlama)
+
+            ilk_thk = paket["tahakkuklar"][0]
+            ek_sayi = len(ekler_list) - 1
+            dosya_gorunen = f"{ilk_thk['dosya_adi']} (+{ek_sayi} ek belge)" if ek_sayi > 0 else ilk_thk["dosya_adi"]
+
+            kalem_dicts = [
+                {
+                    "kod": "SGK",
+                    "ad": f"{t['kanun']} ({t['dosya_adi']})",
+                    "tur": "SGK",
+                    "matrah": fmt_money(t["spek"]),
+                    "tahakkuk": fmt_money(t["toplam_prim"]),
+                    "mahsup": "",
+                    "odenecek": fmt_money(t["odenecek"]),
+                    "vade": paket["vade"],
+                }
+                for t in paket["tahakkuklar"]
+            ]
+            parse_ozet = {
+                "sgk_paket": True,
+                "ek_tamamlama": ek_tamamlama,
+                "dosya": {"klasor_adi": paket["klasor_adi"], "klasor_vkn": "", "dosya_vkn": "", "vkn": vkn_etkin, "konu": "SGK"},
+                "kalemler": kalem_dicts,
+                "pdf_unvan": paket.get("unvan") or "",
+                "pdf_vkn": vkn,
+                "donem_ham": donem,
+                "toplam_pdf": paket["toplam_sgk_metin"],
+            }
+            kalem_ozet = " | ".join(
+                f"{t['kanun']}: {fmt_money(t['odenecek'])} TL" for t in paket["tahakkuklar"]
+            )
+            item_data = {
+                "tur": "TAHAKKUK",
+                "dosya_adi": dosya_gorunen,
+                "kaynak_yol": str(klasor),
+                "ek_yol": ekler_list[0]["yol"],
+                "ekler_json": json.dumps(ekler_list, ensure_ascii=False),
+                "sha256": paket_sha,
+                "parse_json": json.dumps(parse_ozet, ensure_ascii=False),
+                "vkn": vkn_etkin,
+                "firma_adi": m.firma if m else "",
+                "pdf_unvan": paket.get("unvan") or "",
+                "konu": "SGK",
+                "ana_vergi": f"SGK ({len(paket['tahakkuklar'])} Tahakkuk, {len(ekler_list)} Belge)",
+                "donem": donem,
+                "kalem_ozet": kalem_ozet,
+                "toplam": float(paket["toplam_sgk"]),
+                "toplam_metin": paket["toplam_sgk_metin"],
+                "vade": paket["vade"],
+                "senaryo": mail["senaryo"],
+                "ana_mail": m.ana_mail if m else "",
+                "cc": ", ".join(m.cc) if m else "",
+                "ozel_not": m.not_ if m else "",
+                "uyarilar_json": json.dumps(u, ensure_ascii=False),
+                "seviye": seviye,
+                "durum": durum,
+                "mail_konu": mail["konu"],
+                "mail_metin": mail["metin"],
+                "mail_html": mail["html"],
+                "dup_key": dup_key,
+                "musteri_satir": m.satir if m else None,
+            }
+
+            if hedef_id is not None:
+                self.db.item_guncelle(hedef_id, item_data)
+                _tum_dosyalari_kaydet(hedef_id, durum)
+                log.info("SGK paketi güncellendi #%s %s (%s belge) -> %s", hedef_id, paket["klasor_adi"], len(ekler_list), durum)
+                return hedef_id
+
+            item_data["onay"] = "BEKLE"
+            new_id = self.db.item_ekle(item_data)
+            _tum_dosyalari_kaydet(new_id, durum)
+            log.info("SGK paketi kuyruğa eklendi #%s %s (%s belge) -> %s", new_id, paket["klasor_adi"], len(ekler_list), durum)
+            return new_id
 
     def _dosya_kaydet(self, path: Path, st, sha: str, item_id: int | None, sonuc: str) -> None:
         self.db.x("INSERT OR REPLACE INTO files(path,size,mtime,sha256,processed_at,item_id,sonuc) "
@@ -318,11 +528,21 @@ class Processor:
                 args = (sadece_id,)
             for it in self.db.items(where, args):
                 try:
+                    pj = json.loads(it["parse_json"]) if it.get("parse_json") else {}
+                    if pj.get("sgk_paket") and it.get("kaynak_yol") and Path(it["kaynak_yol"]).is_dir():
+                        self.sgk_paketi_isle(
+                            Path(it["kaynak_yol"]),
+                            ek_tamamlama=bool(pj.get("ek_tamamlama")),
+                            mevcut_item_id=it["id"],
+                            zorunlu_yeni=True,
+                        )
+                        n += 1
+                        continue
                     if it.get("tur") == "MANUEL" or not it.get("parse_json"):
                         data = self._degerlendir_manuel(it)
                     else:
                         if it.get("parse_json"):
-                            p = ParseSonuc.from_dict(json.loads(it["parse_json"]))
+                            p = ParseSonuc.from_dict(pj)
                             _sonlandir(p)
                         elif it.get("tur") == "TAHAKKUK" and it.get("kaynak_yol") and Path(it["kaynak_yol"]).exists():
                             p = parse_pdf(Path(it["kaynak_yol"]), watch_dir=settings.path("WATCH_DIR"))
@@ -758,10 +978,11 @@ def gonderilebilir_mi(it: dict, test_modu: bool) -> tuple[bool, str]:
     if it["seviye"] == "KRITIK" and not it["zorla"]:
         return False, "Kontrol gerekli – 'Uyarıya Rağmen Onayla' verilmedi"
     ek_zorunlu = it.get("tur") == "TAHAKKUK" or bool(it.get("parent_id"))
+    ekler = ekler_listesi(it)
     if ek_zorunlu:
-        if not it.get("ek_yol") or not Path(it["ek_yol"]).exists():
-            return False, "THK (Tahakkuk Fişi) PDF eki bulunamadı"
-    elif it.get("ek_yol") and not Path(it["ek_yol"]).exists():
+        if not ekler or any(not Path(e["yol"]).exists() for e in ekler):
+            return False, "Ek belge (THK / SGK) bulunamadı"
+    elif any(not Path(e["yol"]).exists() for e in ekler):
         return False, "Eklenen dosya bulunamadı"
     return True, ""
 

@@ -393,6 +393,10 @@ def run_tests() -> None:
         assert p_hs.vade == "2026-12-28", f"Cumartesi vade Pazartesi olmali: {p_hs.vade}"
         p_pz = parse_text_for_test("1234567890_MUH_KASIM_THK_TEST.pdf", "0003 - STOPAJ 1.000,00 1.000,00 0,00 1.000,00 27/12/2026\nTOPLAM 1.000,00\n")
         assert p_pz.vade == "2026-12-28", f"Pazar vade Pazartesi olmali: {p_pz.vade}"
+        p_sgk1 = parse_text_for_test("1234567890_SGK_KASIM_THK_TEST.pdf", "T.C. SOSYAL GUVENLIK KURUMU\nUNVANI : TEST A.S.\nAIT OLDUGU YIL / AY : 2026/11\nODENECEK NET TUTAR : 5.000,00\n")
+        assert p_sgk1.vade == "2026-12-31", f"Kasim SGK vade 31.12 olmali: {p_sgk1.vade}"
+        p_sgk2 = parse_text_for_test("1234567890_SGK_ARALIK_THK_TEST.pdf", "T.C. SOSYAL GUVENLIK KURUMU\nUNVANI : TEST A.S.\nAIT OLDUGU YIL / AY : 2026/12\nODENECEK NET TUTAR : 5.000,00\n")
+        assert p_sgk2.vade == "2027-02-01", f"Aralik SGK (31.01 Pazar) -> 01.02 Pazartesi olmali: {p_sgk2.vade}"
         sb_muh = composer.sablon_doldur("MUHTASAR_SGK", "PİKSORA TASARIM", donem="KASIM 2026", tutar="8.500,00", vade="2026-12-26")
         assert "Muhtasar ve SGK Prim" in sb_muh["konu"] and "8.500,00 TL" in sb_muh["metin"]
 
@@ -471,8 +475,60 @@ def run_tests() -> None:
         sg_pdfs = [p.get_filename() for p in arslan_sg_msgs[0].walk() if p.get_content_type() == "application/pdf"]
         assert sg_pdfs == ["0050522168_KDV_EKİM_THK_ARSLANUZUN.pdf"], sg_pdfs
 
+        # 15) SGK klasör paketi testi (Tahakkuk + Hizmet + Bordro tek mailde çoklu ek ve tam açıklama)
+        sgk_musteri_dir = watch_dir / "ARALIK" / "SGK" / "arslan"
+        sgk_musteri_dir.mkdir(parents=True, exist_ok=True)
+        build_minimal_text_pdf(sgk_musteri_dir / "tahakkukfis.pdf", [
+            "T.C. SOSYAL GUVENLIK KURUMU BASKANLIGI",
+            "TAHAKKUK FISI (5510) ASIL",
+            "Unvani : ARSLAN UZUN",
+            "AIT OLDUGU YIL / AY : 2026/12",
+            "1 KISA VADELI SIGORTA KOLLARI PRIMI 30.000,00 2,25 675,00",
+            "KISI SAYISI: 1",
+            "GUN SAYISI: 30",
+            "TOPLAM PRIM 10.725,00",
+            "NET PRIM TUTARI 10.125,00",
+            "ISSIZLIK TUTARI 900,00",
+            "ODENECEK NET TUTAR 11.025,00",
+        ])
+        build_minimal_text_pdf(sgk_musteri_dir / "hizmetfis.pdf", [
+            "T.C. CALISMA ve SOSYAL GUVENLIK BAKANLIGI",
+            "SIGORTALI HIZMET LISTESI",
+            "05510Kanun : Mahiyet ASIL",
+            "1 11111111111 TEST CALISAN 30.000,00 0,00 30 00 0 0 00 00 4311.05",
+        ])
+        import openpyxl as _ox
+        wb_b = _ox.Workbook()
+        ws_b = wb_b.active
+        ws_b.append(["Kurum Adı", "ARSLAN UZUN"])
+        ws_b.append(["Vergi Numarası", "0050522168"])
+        ws_b.append(["Ay / Yıl", "ARALIK / 2026"])
+        ws_b.append(["Adı Soyadı", "T.Gün", "Top.Kazanç", "SSK İşçi", "İşs.P.İşçi", "Gel.Ver.", "Damga V", "Öz.Kesinti", "N.Ödenen"])
+        ws_b.append(["TEST CALISAN", 30, 30000.0, 4200.0, 300.0, 0.0, 0.0, 0.0, 25500.0])
+        ws_b.append(["Toplamlar:", 30, 30000.0, 4200.0, 300.0, 0.0, 0.0, 0.0, 25500.0])
+        wb_b.save(sgk_musteri_dir / "bordro_test.xlsx")
+
+        app.watcher.tara(hemen=True)
+        sgk_it = app.db.one("SELECT * FROM items WHERE konu='SGK' AND donem='ARALIK 2026' AND durum NOT IN ('Gönderildi','Reddedildi')")
+        assert sgk_it is not None, "SGK paketi oluşmalı"
+        assert sgk_it["vkn"] == "0050522168" and sgk_it["toplam_metin"] == "11.025,00"
+        assert sgk_it["vade"] == "2027-02-01", sgk_it["vade"]
+        assert "25.500,00 TL" in sgk_it["mail_metin"] and "TEST CALISAN" in sgk_it["mail_metin"]
+        assert "11.025,00 TL" in sgk_it["mail_html"] and "bordro_test.xlsx" in sgk_it["mail_html"]
+
+        app.processor.onay_ver(sgk_it["id"], "EVET", kaynak="test")
+        onceki_sgk = len(sent_messages)
+        res_sgk = app.mailer.onaylananlari_gonder([sgk_it["id"]])
+        assert res_sgk["ok"], res_sgk
+        while app.mailer.durum["calisiyor"]:
+            time.sleep(0.1)
+        assert len(sent_messages) - onceki_sgk == 1
+        sgk_msg = email.message_from_bytes(sent_messages[-1][2], policy=email_default_policy)
+        ek_adlar = sorted(p.get_filename() for p in sgk_msg.walk() if p.get_filename())
+        assert ek_adlar == ["bordro_test.xlsx", "hizmetfis.pdf", "tahakkukfis.pdf"], ek_adlar
+
         app.excel.dongu()
-        print("TÜM UÇTAN UCA TESTLER BAŞARIYLA GEÇTİ (14/14).")
+        print("TÜM UÇTAN UCA TESTLER BAŞARIYLA GEÇTİ (15/15).")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

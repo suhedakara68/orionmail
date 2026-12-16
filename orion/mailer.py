@@ -26,7 +26,7 @@ from email.utils import formataddr, make_msgid, formatdate
 from pathlib import Path
 
 from .config import settings
-from .db import DB
+from .db import DB, ekler_listesi
 from .processor import gonderilebilir_mi
 from .utils import now_iso, is_valid_email, split_emails
 
@@ -128,16 +128,17 @@ class Mailer:
         msg.set_content(metin)
         msg.add_alternative(html, subtype="html")
 
-        if it.get("ek_yol"):
-            ek = Path(it["ek_yol"])
-            if ek.exists():
-                ctype = mimetypes.guess_type(ek.name)[0] or "application/pdf"
-                maintype, subtype = ctype.split("/", 1)
-                # Arşiv kopyasındaki 'sha_' önekini kaldırıp anlamlı THK dosya adını kullan
-                ek_adi = it.get("dosya_adi") or ek.name
-                msg.add_attachment(ek.read_bytes(), maintype=maintype, subtype=subtype, filename=ek_adi)
-            else:
-                raise FileNotFoundError(f"PDF eki bulunamadı: {ek}")
+        ekler = ekler_listesi(it)
+        if ekler:
+            for e_item in ekler:
+                ek = Path(e_item["yol"])
+                if ek.exists():
+                    ek_adi = e_item.get("ad") or ek.name
+                    ctype = mimetypes.guess_type(ek_adi)[0] or mimetypes.guess_type(ek.name)[0] or "application/octet-stream"
+                    maintype, subtype = ctype.split("/", 1)
+                    msg.add_attachment(ek.read_bytes(), maintype=maintype, subtype=subtype, filename=ek_adi)
+                else:
+                    raise FileNotFoundError(f"Ek dosya bulunamadı: {ek}")
         elif it.get("tur") == "TAHAKKUK" or it.get("parent_id"):
             raise FileNotFoundError("THK (Tahakkuk Fişi) PDF eki tanımlı değil")
         return msg, alicilar, ana, ", ".join(cc_list)
@@ -151,7 +152,8 @@ class Mailer:
             "musteri": it["firma_adi"] or it["pdf_unvan"], "konu": it["konu"], "donem": it["donem"],
             "tutar": it["toplam_metin"], "ana_alici": settings.get("TEST_MAIL") if test else ana,
             "cc": ("(test) orijinal: " + ana + (" | " + cc if cc else "")) if test else cc,
-            "dosya": it["dosya_adi"], "ek": it["ek_yol"], "durum": etiket, "hata": "",
+            "dosya": it["dosya_adi"], "ek": it["ek_yol"], "ekler_json": it.get("ekler_json") or "",
+            "durum": etiket, "hata": "",
             "mail_konu": msg["Subject"],
             "mail_metin": it.get("mail_metin") or "",
             "mail_html": it.get("mail_html") or "",
@@ -167,7 +169,8 @@ class Mailer:
             "zaman": now_iso(), "item_id": it["id"], "tur": it["tur"], "vkn": it["vkn"],
             "musteri": it["firma_adi"] or it["pdf_unvan"], "konu": it["konu"], "donem": it["donem"],
             "tutar": it["toplam_metin"], "ana_alici": it["ana_mail"], "cc": it["cc"],
-            "dosya": it["dosya_adi"], "ek": it["ek_yol"], "durum": "Hata", "hata": err[:500],
+            "dosya": it["dosya_adi"], "ek": it["ek_yol"], "ekler_json": it.get("ekler_json") or "",
+            "durum": "Hata", "hata": err[:500],
             "mail_konu": it["mail_konu"], "message_id": "", "dup_key": it["dup_key"], "sha256": "",
         })
 

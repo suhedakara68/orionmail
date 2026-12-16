@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS items (
     dosya_adi       TEXT,
     kaynak_yol      TEXT,
     ek_yol          TEXT,
+    ekler_json      TEXT,
     sha256          TEXT,
     parse_json      TEXT,
     vkn             TEXT,
@@ -76,6 +77,7 @@ CREATE TABLE IF NOT EXISTS history (
     cc          TEXT,
     dosya       TEXT,
     ek          TEXT,
+    ekler_json  TEXT,
     durum       TEXT,     -- Gönderildi | Hata | Test Gönderimi
     hata        TEXT,
     mail_konu   TEXT,
@@ -126,6 +128,33 @@ def _verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(_hash_password(password, salt), stored)
 
 
+def ekler_listesi(row: dict | None) -> list[dict]:
+    """Kayıttaki tekli veya çoklu ek listesini standart sözlük dizisine çevirir."""
+    if not row:
+        return []
+    raw = row.get("ekler_json") or ""
+    if raw:
+        try:
+            arr = json.loads(raw)
+            if isinstance(arr, list) and arr:
+                out = []
+                for e in arr:
+                    if isinstance(e, dict) and e.get("yol"):
+                        out.append({
+                            "yol": str(e["yol"]),
+                            "ad": str(e.get("ad") or Path(e["yol"]).name),
+                            "tur": str(e.get("tur") or ""),
+                        })
+                if out:
+                    return out
+        except (TypeError, ValueError):
+            pass
+    yol = row.get("ek_yol") or row.get("ek") or ""
+    if yol:
+        return [{"yol": str(yol), "ad": str(row.get("dosya_adi") or row.get("dosya") or Path(yol).name), "tur": "THK"}]
+    return []
+
+
 class DB:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -137,12 +166,17 @@ class DB:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.executescript(SCHEMA)
-            # Eski veritabanlarına mail_metin / mail_html sütunlarını güvenle ekle
+            # Eski veritabanlarına yeni sütunları güvenle ekle
+            i_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(items)").fetchall()}
+            if "ekler_json" not in i_cols:
+                self.conn.execute("ALTER TABLE items ADD COLUMN ekler_json TEXT")
             h_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(history)").fetchall()}
             if "mail_metin" not in h_cols:
                 self.conn.execute("ALTER TABLE history ADD COLUMN mail_metin TEXT")
             if "mail_html" not in h_cols:
                 self.conn.execute("ALTER TABLE history ADD COLUMN mail_html TEXT")
+            if "ekler_json" not in h_cols:
+                self.conn.execute("ALTER TABLE history ADD COLUMN ekler_json TEXT")
             self.conn.commit()
             self._varsayilan_kullanicilar()
         self.version = 0  # her değişiklikte artar -> Excel senkronu / UI yenileme

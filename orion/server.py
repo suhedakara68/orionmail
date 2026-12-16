@@ -13,8 +13,10 @@ import json
 import logging
 import mimetypes
 import secrets
+import socket
 import ssl
 import subprocess
+import sys
 from datetime import date
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +25,7 @@ from urllib.parse import urlparse, parse_qs
 
 from . import composer
 from .config import settings, BASE_DIR, RESOURCE_DIR
+from .db import ekler_listesi
 from .engine import App, lan_ip
 from .processor import gonderilebilir_mi, vade_kalan
 from .utils import fmt_date, fmt_money, now_iso, parse_money, fold
@@ -36,6 +39,15 @@ LISTE_ALANLARI = ("id", "tur", "parent_id", "created_at", "dosya_adi", "vkn", "f
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx")
+mimetypes.add_type("application/vnd.ms-excel", ".xls")
+
+
+def _ekler_meta(row: dict | None) -> list[dict]:
+    return [
+        {"idx": i, "ad": e["ad"], "tur": e.get("tur") or "", "mevcut": Path(e["yol"]).exists()}
+        for i, e in enumerate(ekler_listesi(row))
+    ]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -117,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return {}
 
-    def _dosya(self, path: Path, ctype: str | None = None, inline_name: str | None = None) -> None:
+    def _dosya(self, path: Path, ctype: str | None = None, inline_name: str | None = None,
+               download: bool = False) -> None:
         if not path.exists() or not path.is_file():
             self.send_error(404)
             return
@@ -130,7 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         elif inline_name:
             from urllib.parse import quote
-            self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{quote(inline_name)}")
+            disp = "attachment" if download else "inline"
+            self.send_header("Content-Disposition", f"{disp}; filename*=UTF-8''{quote(inline_name)}")
             self.send_header("Cache-Control", "no-store")
         else:
             self.send_header("Cache-Control", "no-cache")
@@ -196,10 +210,16 @@ class Handler(BaseHTTPRequestHandler):
             h = a.db.one("SELECT * FROM history WHERE id=?", (hid,))
             if not h or (not is_admin and h.get("durum") not in ("Gönderildi", "WhatsApp Gönderildi")):
                 return self.send_error(404)
-            ek = Path(h["ek"]) if h.get("ek") else None
-            if not ek or not ek.exists():
+            ekler = ekler_listesi(h)
+            idx = int((qs.get("idx") or ["0"])[0] or 0)
+            if idx < 0 or idx >= len(ekler):
                 return self.send_error(404)
-            return self._dosya(ek, "application/pdf", inline_name=h.get("dosya") or ek.name)
+            ek = Path(ekler[idx]["yol"])
+            if not ek.exists():
+                return self.send_error(404)
+            ad = ekler[idx]["ad"] or ek.name
+            is_pdf = ad.lower().endswith(".pdf")
+            return self._dosya(ek, mimetypes.guess_type(ad)[0], inline_name=ad, download=not is_pdf)
         if path.startswith("/api/history/") and path != "/api/history/export":
             hid = int(path.split("/")[3])
             h = a.db.one("SELECT * FROM history WHERE id=?", (hid,))
@@ -214,7 +234,8 @@ class Handler(BaseHTTPRequestHandler):
                     html_body = html_body or (it.get("mail_html") or "")
             h["mail_metin"] = metin
             h["mail_html"] = html_body
-            h["ek_var"] = bool(h.get("ek")) and Path(h["ek"]).exists()
+            h["ekler"] = _ekler_meta(h)
+            h["ek_var"] = any(e["mevcut"] for e in h["ekler"])
             return self._json(h)
         if path == "/api/history/export":
             import io
@@ -252,7 +273,14 @@ class Handler(BaseHTTPRequestHandler):
             it = a.db.item(int(path.split("/")[3]))
             if not it:
                 return self.send_error(404)
-            return self._dosya(Path(it["ek_yol"]), "application/pdf", inline_name=it["dosya_adi"])
+            ekler = ekler_listesi(it)
+            idx = int((qs.get("idx") or ["0"])[0] or 0)
+            if idx < 0 or idx >= len(ekler):
+                return self.send_error(404)
+            ek = Path(ekler[idx]["yol"])
+            ad = ekler[idx]["ad"] or ek.name
+            is_pdf = ad.lower().endswith(".pdf")
+            return self._dosya(ek, mimetypes.guess_type(ad)[0], inline_name=ad, download=not is_pdf)
         if path.startswith("/api/items/"):
             it = a.db.item(int(path.split("/")[3]))
             if not it:
@@ -569,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
             "watch_hata": a.watcher.hata,
             "excel_durum": a.excel.durum,
             "rehber": a.rehber.ozet(),
-            "lan_url": f"{'https' if settings.get('SSL_CERT') else 'http'}://{lan_ip()}:{settings.get('PORT')}",
+            "lan_url": f"{'https' if settings.get('SSL_CERT') else 'http'}://{lan_ip()}:{getattr(a, 'dinlenen_port', None) or settings.get('PORT')}",
             "pin_var": True,
             "lan_acik": getattr(a, "dinlenen_host", "") not in ("127.0.0.1", "localhost"),
             "yerel": self._yerel(),
@@ -603,6 +631,7 @@ class Handler(BaseHTTPRequestHandler):
         d["vade_fmt"] = fmt_date(it["vade"])
         ok, neden = gonderilebilir_mi(it, self.app.mailer.test_modu())
         d["gonderilebilir"], d["gonderim_engeli"] = ok, neden
+        d["ek_sayisi"] = len(ekler_listesi(it))
         return d
 
     def _liste(self, view: str) -> list[dict]:
@@ -648,7 +677,8 @@ class Handler(BaseHTTPRequestHandler):
             "donem_ham": p.get("donem_ham"), "dosya_parca": p.get("dosya", {}), "pdf_vkn": p.get("pdf_vkn"),
             "mail_konu": it["mail_konu"], "mail_metin": it["mail_metin"], "mail_html": it["mail_html"],
             "ek_yol": it["ek_yol"], "kaynak_yol": it["kaynak_yol"],
-            "ek_var": bool(it["ek_yol"]) and Path(it["ek_yol"]).exists(),
+            "ekler": _ekler_meta(it),
+            "ek_var": any(e["mevcut"] for e in _ekler_meta(it)),
             "musteri_satir": it.get("musteri_satir"),
             "onay_zamani": it["onay_zamani"], "onay_kaynak": it["onay_kaynak"],
             "gecmis": self.app.db.q("SELECT zaman,durum,ana_alici,hata FROM history WHERE item_id=? ORDER BY id DESC",
@@ -861,6 +891,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class _OrionHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        super().server_bind()
+
+
 def calistir(app: App) -> ThreadingHTTPServer:
     Handler.app = app
     sec = app.db.ayar("secret")
@@ -868,14 +910,27 @@ def calistir(app: App) -> ThreadingHTTPServer:
         sec = secrets.token_hex(32)
         app.db.ayar_yaz_sessiz("secret", sec)
     Handler.secret = sec.encode()
-    host, port = settings.get("HOST", "0.0.0.0"), settings.int("PORT", 8765)
+    host, base_port = settings.get("HOST", "0.0.0.0"), settings.int("PORT", 8765)
     if host not in ("127.0.0.1", "localhost") and not settings.get("APP_PIN"):
         # KVKK: PIN tanımlanmadan mali veriler yerel ağa açılmaz
         log.warning("APP_PIN tanımlı değil -> sunucu yalnızca bu bilgisayardan erişilebilir (127.0.0.1). "
                     "Telefondan erişim için .env içinde APP_PIN belirleyin.")
         host = "127.0.0.1"
     app.dinlenen_host = host
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd: ThreadingHTTPServer | None = None
+    son_hata: OSError | None = None
+    for cand_port in range(base_port, base_port + 25):
+        try:
+            httpd = _OrionHTTPServer((host, cand_port), Handler)
+            app.dinlenen_port = cand_port
+            if cand_port != base_port:
+                log.warning("Varsayılan port %s kullanılamadığı için %s portundan açıldı.", base_port, cand_port)
+            break
+        except OSError as exc:
+            son_hata = exc
+            log.warning("Port %s bağlanamadı (%s), sonraki port deneniyor...", cand_port, exc)
+    if httpd is None:
+        raise son_hata or OSError(f"{base_port}..{base_port + 24} aralığında boş port bulunamadı")
     httpd.daemon_threads = True
     cert, key = settings.get("SSL_CERT"), settings.get("SSL_KEY")
     if cert and key:

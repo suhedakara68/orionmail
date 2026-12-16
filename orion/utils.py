@@ -1,6 +1,7 @@
 """Ortak yardımcılar: Türkçe karakter sadeleştirme, para/tarih ayrıştırma, mail doğrulama."""
 from __future__ import annotations
 
+import calendar
 import re
 import hashlib
 from datetime import date, datetime, timedelta
@@ -103,6 +104,16 @@ def ilk_is_gunu(d: date | None) -> date | None:
     if d.weekday() == 6:
         return d + timedelta(days=1)
     return d
+
+
+def sgk_vade_hesapla(donem_yil: int | None, donem_ay: int | None) -> date | None:
+    """SGK primi ait olduğu ayı takip eden ayın son günü ödenir; hafta sonuna gelirse ilk iş gününe uzar."""
+    if not donem_yil or not donem_ay or not (1 <= donem_ay <= 12):
+        return None
+    y = donem_yil + (1 if donem_ay == 12 else 0)
+    m = 1 if donem_ay == 12 else donem_ay + 1
+    son_gun = calendar.monthrange(y, m)[1]
+    return ilk_is_gunu(date(y, m, son_gun))
 
 
 def now_iso() -> str:
