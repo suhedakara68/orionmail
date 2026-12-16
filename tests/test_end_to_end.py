@@ -527,8 +527,39 @@ def run_tests() -> None:
         ek_adlar = sorted(p.get_filename() for p in sgk_msg.walk() if p.get_filename())
         assert ek_adlar == ["bordro_test.xlsx", "hizmetfis.pdf", "tahakkukfis.pdf"], ek_adlar
 
+        # 16) KAROK MAKİNA istisnası: SGK maili yalnızca kadir.yure@karoc.com.tr'ye (CC'siz), KDV maili CC ile gider
+        karok_m = app.rehber.musteri_ekle({
+            "vkn": "5241340463",
+            "firma": "KAROK MAKİNA",
+            "kisa_kod": "KAROKMAKINA",
+            "ana_mail": "kadir.yure@karoc.com.tr",
+            "cc": "finans@karoc.com.tr",
+            "durum": "Aktif",
+        })
+        p_karok_kdv = parse_text_for_test("5241340463_KDV_ARALIK_THK_KAROK.pdf", "TOPLAM 1.000,00\nVADESI : 28/12/2026\n")
+        d_karok_kdv = app.processor.degerlendir(p_karok_kdv, str(sgk_musteri_dir / "tahakkukfis.pdf"), "sha_k_kdv")
+        assert d_karok_kdv["ana_mail"] == "kadir.yure@karoc.com.tr" and d_karok_kdv["cc"] == "finans@karoc.com.tr", d_karok_kdv
+
+        p_karok_sgk = parse_text_for_test("5241340463_SGK_ARALIK_THK_KAROK.pdf", "T.C. SOSYAL GUVENLIK KURUMU\nUNVANI : KAROK MAKINA\nAIT OLDUGU YIL / AY : 2026/12\nODENECEK NET TUTAR : 4.500,00\n")
+        d_karok_sgk = app.processor.degerlendir(p_karok_sgk, str(sgk_musteri_dir / "tahakkukfis.pdf"), "sha_k_sgk")
+        assert d_karok_sgk["ana_mail"] == "kadir.yure@karoc.com.tr" and d_karok_sgk["cc"] == "", d_karok_sgk
+
+        karok_dir = watch_dir / "ARALIK" / "SGK" / "karok"
+        karok_dir.mkdir(parents=True, exist_ok=True)
+        build_minimal_text_pdf(karok_dir / "tahakkukfis.pdf", [
+            "T.C. SOSYAL GUVENLIK KURUMU BASKANLIGI",
+            "TAHAKKUK FISI (5510) ASIL",
+            "Unvani : KAROK MAKINA",
+            "AIT OLDUGU YIL / AY : 2026/12",
+            "ODENECEK NET TUTAR : 4.500,00",
+        ])
+        karok_sgk_id = app.processor.sgk_paketi_isle(karok_dir)
+        karok_sgk_it = app.db.item(karok_sgk_id)
+        assert karok_sgk_it["ana_mail"] == "kadir.yure@karoc.com.tr" and karok_sgk_it["cc"] == "", karok_sgk_it
+        assert karok_m.satir
+
         app.excel.dongu()
-        print("TÜM UÇTAN UCA TESTLER BAŞARIYLA GEÇTİ (15/15).")
+        print("TÜM UÇTAN UCA TESTLER BAŞARIYLA GEÇTİ (16/16).")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

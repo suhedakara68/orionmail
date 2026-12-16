@@ -35,6 +35,15 @@ def _u(seviye: str, mesaj: str) -> dict:
     return {"seviye": seviye, "mesaj": mesaj}
 
 
+def _karok_sgk_istisnasi_mi(m: Musteri | None, vkn: str, firma: str, konu: str) -> bool:
+    """KAROK MAKİNA (VKN 5241340463) için SGK maillerinde CC adresleri çıkarılır; diğer maillerde CC korunur."""
+    if fold(konu or "").strip() != "SGK":
+        return False
+    v = ((m.vkn if m and m.vkn else "") or vkn or "").strip()
+    fn = fold((m.firma if m else "") or firma or "")
+    return v == "5241340463" or "KAROK" in fn
+
+
 class Processor:
     def __init__(self, db: DB, rehber: Rehber) -> None:
         self.db = db
@@ -236,6 +245,10 @@ class Processor:
                         _tum_dosyalari_kaydet(None, f"Daha önce gönderildi ({onceki['zaman'][:10]} – {onceki['ana_alici']}) – tekrar atılmaz")
                         return None
 
+            karok_sgk = _karok_sgk_istisnasi_mi(m, vkn_etkin, m.firma if m else paket.get("unvan", ""), "SGK")
+            if karok_sgk and m and m.cc:
+                u.append(_u("BILGI", "İstisna: KAROK MAKİNA SGK maili yalnızca ana alıcıya (kadir.yure@karoc.com.tr) gider; CC çıkarıldı."))
+
             seviyeler = {x["seviye"] for x in u}
             seviye = "ENGEL" if "ENGEL" in seviyeler else "KRITIK" if "KRITIK" in seviyeler else \
                 "BILGI" if "BILGI" in seviyeler else "OK"
@@ -294,7 +307,7 @@ class Processor:
                 "vade": paket["vade"],
                 "senaryo": mail["senaryo"],
                 "ana_mail": m.ana_mail if m else "",
-                "cc": ", ".join(m.cc) if m else "",
+                "cc": "" if karok_sgk else (", ".join(m.cc) if m else ""),
                 "ozel_not": m.not_ if m else "",
                 "uyarilar_json": json.dumps(u, ensure_ascii=False),
                 "seviye": seviye,
@@ -480,6 +493,10 @@ class Processor:
             if ayni:
                 u.append(_u("KRITIK", f"Kuyrukta aynı VKN+Konu+Dönem+Tutar ile başka kayıt var (#{ayni['id']})"))
 
+        karok_sgk = _karok_sgk_istisnasi_mi(m, vkn_etkin, m.firma if m else p.pdf_unvan, konu)
+        if karok_sgk and m and m.cc:
+            u.append(_u("BILGI", "İstisna: KAROK MAKİNA SGK maili yalnızca ana alıcıya (kadir.yure@karoc.com.tr) gider; CC çıkarıldı."))
+
         # ---- Seviye / durum ----
         seviyeler = {x["seviye"] for x in u}
         seviye = "ENGEL" if "ENGEL" in seviyeler else "KRITIK" if "KRITIK" in seviyeler else \
@@ -504,7 +521,7 @@ class Processor:
             "vade": p.vade,
             "senaryo": mail["senaryo"],
             "ana_mail": m.ana_mail if m else "",
-            "cc": ", ".join(m.cc) if m else "",
+            "cc": "" if karok_sgk else (", ".join(m.cc) if m else ""),
             "ozel_not": m.not_ if m else "",
             "uyarilar_json": json.dumps(u, ensure_ascii=False),
             "seviye": seviye,
@@ -797,6 +814,11 @@ class Processor:
             u.append(_u("KRITIK", "Bozuk CC: " + ", ".join(cc_bad)))
         if m and m.emel_notu:
             u.append(_u("BILGI", f"Personel notu: {m.not_}"))
+
+        karok_sgk = _karok_sgk_istisnasi_mi(m, m.vkn if m else it.get("vkn", ""), m.firma if m else it.get("firma_adi", ""), it.get("konu") or "")
+        if karok_sgk and cc_list:
+            cc_list = []
+            u.append(_u("BILGI", "İstisna: KAROK MAKİNA SGK maili yalnızca ana alıcıya gider; CC çıkarıldı."))
 
         seviyeler = {x["seviye"] for x in u}
         seviye = "ENGEL" if "ENGEL" in seviyeler else "KRITIK" if "KRITIK" in seviyeler else "BILGI" if "BILGI" in seviyeler else "OK"
