@@ -513,7 +513,7 @@ def run_tests() -> None:
         assert sgk_it is not None, "SGK paketi oluşmalı"
         assert sgk_it["vkn"] == "0050522168" and sgk_it["toplam_metin"] == "11.025,00"
         assert sgk_it["vade"] == "2027-02-01", sgk_it["vade"]
-        assert "25.500,00 TL" in sgk_it["mail_metin"] and "TEST CALISAN" in sgk_it["mail_metin"]
+        assert "25.500,00 TL" in sgk_it["mail_metin"] and "TEST CALISAN" not in sgk_it["mail_metin"]
         assert "11.025,00 TL" in sgk_it["mail_html"] and "bordro_test.xlsx" in sgk_it["mail_html"]
 
         app.processor.onay_ver(sgk_it["id"], "EVET", kaynak="test")

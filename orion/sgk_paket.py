@@ -466,25 +466,22 @@ def sgk_paket_analiz(klasor: Path, watch_dir: Path | None = None) -> dict:
 
 
 def sgk_mail_taslagi(paket: dict, firma_adi: str, ek_tamamlama: bool = False) -> dict:
-    """SGK klasöründeki tüm belgeler ve sayısal dökümlerle detaylı mail konusu, metni ve HTML'i üretir."""
+    """SGK klasöründeki tüm belgeler ve yalnızca genel özet + açıklama ile mail konusu, metni ve HTML'i üretir."""
     donem = paket.get("donem") or ""
     vade = fmt_date(paket.get("vade") or "")
     sgk_top = paket.get("toplam_sgk_metin") or "0,00"
     maas_top = paket.get("toplam_net_maas_metin") or "0,00"
     has_maas = (paket.get("toplam_net_maas") or Decimal("0")) > 0
     thk_list = paket.get("tahakkuklar") or []
-    hzm_list = paket.get("hizmetler") or []
-    brd_list = paket.get("bordrolar") or []
-    pus_list = paket.get("pusulalar") or []
     dosyalar = paket.get("dosyalar") or []
 
     hitap = f"Değerli İş Ortağımız Sayın {firma_adi}," if firma_adi else "Değerli İş Ortağımız,"
     if ek_tamamlama:
-        konu = f"{firma_adi} – {donem} SGK Ek Belgeler (Hizmet Listesi, Pusula, Bordro) ve Detaylı Bilgilendirme".strip(" –")
+        konu = f"{firma_adi} – {donem} SGK Ek Belgeler (Hizmet Listesi, Pusula, Bordro) Bilgilendirmesi".strip(" –")
         giris = (
             f"{donem} dönemine ait SGK tahakkuk fişi daha önce tarafınıza iletilmişti. "
-            f"İlgili döneme ait TÜM SGK belgeleriniz (SGK Tahakkuk Fişi, Sigortalı Hizmet Listesi, "
-            f"Ücret Hesap Pusulası ve Maaş Bordrosu) ile tüm kalem ve bordro detayları aşağıda ve ekte eksiksiz olarak bilgilerinize sunulmuştur."
+            f"İlgili döneme ait tüm SGK belgeleriniz (SGK Tahakkuk Fişi, Sigortalı Hizmet Listesi, "
+            f"Ücret Hesap Pusulası ve Maaş Bordrosu) ekte eksiksiz olarak bilgilerinize sunulmuştur."
         )
     else:
         konu = (
@@ -493,12 +490,11 @@ def sgk_mail_taslagi(paket: dict, firma_adi: str, ek_tamamlama: bool = False) ->
         ).strip(" –")
         giris = (
             f"{donem} dönemine ait SGK tahakkuk fişi, sigortalı hizmet listesi, ücret hesap pusulası "
-            f"ve maaş bordrosu belgeleriniz ekte, tüm ödeme ve kesinti detayları ise aşağıda bilgilerinize sunulmuştur."
+            f"ve maaş bordrosu belgeleriniz ekte bilgilerinize sunulmuştur."
         )
 
     # ---------------- Düz metin ----------------
-    lines: list[str] = [hitap, "", giris, ""]
-    lines.append(f"📌 GENEL ÖZET ({donem})")
+    lines: list[str] = [hitap, "", f"📌 GENEL ÖZET ({donem})"]
     lines.append(f"  • Ödenecek Toplam SGK Primi: {sgk_top} TL ({len(thk_list)} adet tahakkuk fişi)")
     if vade:
         lines.append(f"  • Son Ödeme Tarihi (SGK): {vade}")
@@ -507,75 +503,15 @@ def sgk_mail_taslagi(paket: dict, firma_adi: str, ek_tamamlama: bool = False) ->
     if paket.get("kisi_sayisi"):
         lines.append(f"  • Toplam Sigortalı / Prim Günü: {paket['kisi_sayisi']} kişi / {paket['gun_sayisi']} gün")
     lines.append(f"  • Ekteki Toplam Belge Sayısı: {len(dosyalar)} dosya")
-    lines.append("")
-
-    if thk_list:
-        lines.append("1) SGK TAHAKKUK FİŞLERİ DETAYI")
-        for idx, t in enumerate(thk_list, 1):
-            ind = f" | İndirim: {', '.join(t['indirimler'])}" if t["indirimler"] else ""
-            lines.append(
-                f"  {idx}. {t['kanun']} ({t['dosya_adi']}): "
-                f"{t['kisi_sayisi']} kişi, {t['gun_sayisi']} gün | SPEK: {fmt_money(t['spek'])} TL | "
-                f"Toplam Prim: {fmt_money(t['toplam_prim'])} TL{ind} | İşsizlik: {fmt_money(t['issizlik'])} TL | "
-                f"Ödenecek Net: {fmt_money(t['odenecek'])} TL"
-            )
-        if len(thk_list) > 1:
-            lines.append(f"  TOPLAM ÖDENECEK SGK PRİMİ: {sgk_top} TL" + (f" (Son Ödeme: {vade})" if vade else ""))
-        lines.append("")
-
-    tum_hzm_kisiler = [p for h in hzm_list for p in h["personeller"]]
-    if hzm_list:
-        lines.append("2) SİGORTALI HİZMET LİSTESİ ÖZETİ")
-        for h in hzm_list:
-            etiket = f"Kanun {h['kanun']} {h['mahiyet']}".strip()
-            lines.append(
-                f"  • {h['dosya_adi']} ({etiket or 'Hizmet Listesi'}): "
-                f"{h['sigortali_sayisi']} sigortalı, {h['toplam_gun']} gün, "
-                f"Brüt Ücret: {fmt_money(h['toplam_ucret'])} TL"
-                + (f", İkramiye: {fmt_money(h['toplam_ikramiye'])} TL" if h["toplam_ikramiye"] > 0 else "")
-            )
-        for p in tum_hzm_kisiler[:25]:
-            ikr = f" + İkramiye: {fmt_money(p['ikramiye'])} TL" if p["ikramiye"] > 0 else ""
-            eks = f" (Eksik gün: {p['eksik_gun']})" if p["eksik_gun"] > 0 else ""
-            lines.append(f"    - {p['ad_soyad']}: {p['gun']} gün | Brüt: {fmt_money(p['ucret'])} TL{ikr}{eks}")
-        if len(tum_hzm_kisiler) > 25:
-            lines.append(f"    ... ve {len(tum_hzm_kisiler) - 25} sigortalı (tam liste ekteki Hizmet Listesi PDF'indedir)")
-        lines.append("")
-
-    if brd_list or pus_list:
-        lines.append("3) ÜCRET BORDROSU & HESAP PUSULASI ÖZETİ")
-        if brd_list:
-            for b in brd_list:
-                lines.append(
-                    f"  • {b['dosya_adi']}: {b['personel_sayisi']} personel, {b['toplam_gun']} gün | "
-                    f"Brüt Kazanç: {fmt_money(b['toplam_kazanc'])} TL | SGK İşçi: {fmt_money(b['toplam_ssk'])} TL | "
-                    f"İşsizlik İşçi: {fmt_money(b['toplam_issizlik'])} TL | Gelir V.: {fmt_money(b['toplam_gv'])} TL | "
-                    f"Damga V.: {fmt_money(b['toplam_dv'])} TL"
-                    + (f" | Özel Kesinti: {fmt_money(b['toplam_ozel'])} TL" if b["toplam_ozel"] > 0 else "")
-                    + f" | Ödenecek Net Maaş: {fmt_money(b['toplam_net'])} TL"
-                )
-                for p in b["personeller"][:25]:
-                    lines.append(f"    - {p['ad_soyad']}: {p['gun']} gün | Brüt: {fmt_money(p['brut'])} TL | Net: {fmt_money(p['net'])} TL")
-                if len(b["personeller"]) > 25:
-                    lines.append(f"    ... ve {len(b['personeller']) - 25} personel (tam döküm ekteki Bordro dosyasındadır)")
-        else:
-            for u in pus_list:
-                lines.append(
-                    f"  • {u['dosya_adi']}: {u['personel_sayisi']} personel | "
-                    f"Kazanç Toplam: {fmt_money(u['toplam_kazanc'])} TL | Kesinti: {fmt_money(u['toplam_kesinti'])} TL | "
-                    f"Ödenecek Net Maaş: {fmt_money(u['toplam_net'])} TL"
-                )
-                for p in u["personeller"][:25]:
-                    lines.append(f"    - {p['ad_soyad']}: {p['gun']} gün | Brüt: {fmt_money(p['kazanc'])} TL | Net: {fmt_money(p['net'])} TL")
-        lines.append("")
+    lines += ["", giris, ""]
 
     if dosyalar:
-        lines.append("4) EKTE SUNULAN BELGELER")
+        lines.append("📎 Ekte Sunulan Belgeler:")
         for d in dosyalar:
             lines.append(f"  • {d['ad']} ({TUR_ETIKET.get(d['tur'], 'Belge')})")
         lines.append("")
 
-    kapanis = "Bilgilerinize sunar, iyi çalışmalar dileriz."
+    kapanis = "Detaylı kalem ve kişi bazlı bilgilere ekteki belgelerden ulaşabilirsiniz. Bilgilerinize sunar, iyi çalışmalar dileriz."
     imza = composer._imza()
     lines.append(kapanis)
     if imza:
@@ -599,90 +535,8 @@ def sgk_mail_taslagi(paket: dict, firma_adi: str, ek_tamamlama: bool = False) ->
     )
     h.append(f"<p style='margin:0 0 14px'>{e(giris)}</p>")
 
-    if thk_list:
-        h.append('<div style="font-weight:700;color:#1e3a8a;margin:10px 0 6px;font-size:13.5px">1. SGK Tahakkuk Fişleri Dökümü</div>')
-        h.append('<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 14px;font-size:12.5px;font-variant-numeric:tabular-nums">')
-        h.append('<tr style="background:#f5f5f7"><th align="left" style="padding:7px 8px;border-bottom:1px solid #d2d2d7">Kanun / Belge</th>'
-                 '<th align="right" style="padding:7px 8px;border-bottom:1px solid #d2d2d7">Kişi / Gün</th>'
-                 '<th align="right" style="padding:7px 8px;border-bottom:1px solid #d2d2d7">SPEK</th>'
-                 '<th align="right" style="padding:7px 8px;border-bottom:1px solid #d2d2d7">İndirim / İşsizlik</th>'
-                 '<th align="right" style="padding:7px 8px;border-bottom:1px solid #d2d2d7">Ödenecek Net</th></tr>')
-        for t in thk_list:
-            ind_txt = ", ".join(t["indirimler"]) if t["indirimler"] else "—"
-            h.append(
-                f'<tr><td style="padding:7px 8px;border-bottom:1px solid #e5e5ea"><b>{e(t["kanun"])}</b><br><span style="color:#64748b;font-size:11px">{e(t["dosya_adi"])}</span></td>'
-                f'<td align="right" style="padding:7px 8px;border-bottom:1px solid #e5e5ea">{t["kisi_sayisi"]} / {t["gun_sayisi"]}</td>'
-                f'<td align="right" style="padding:7px 8px;border-bottom:1px solid #e5e5ea">{e(fmt_money(t["spek"]))} TL</td>'
-                f'<td align="right" style="padding:7px 8px;border-bottom:1px solid #e5e5ea"><span style="font-size:11px;color:#475569">{e(ind_txt)}</span><br>İşsz: {e(fmt_money(t["issizlik"]))} TL</td>'
-                f'<td align="right" style="padding:7px 8px;border-bottom:1px solid #e5e5ea;font-weight:700">{e(fmt_money(t["odenecek"]))} TL</td></tr>'
-            )
-        if len(thk_list) > 1:
-            h.append(
-                f'<tr style="background:#eff6ff"><td colspan="4" style="padding:7px 8px;font-weight:700;color:#1e3a8a">TOPLAM ÖDENECEK SGK PRİMİ</td>'
-                f'<td align="right" style="padding:7px 8px;font-weight:700;color:#1e3a8a">{e(sgk_top)} TL</td></tr>'
-            )
-        h.append("</table>")
-
-    if hzm_list:
-        h.append('<div style="font-weight:700;color:#1e3a8a;margin:10px 0 6px;font-size:13.5px">2. Sigortalı Hizmet Listesi Özeti</div>')
-        h.append('<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 14px;font-size:12.5px;font-variant-numeric:tabular-nums">')
-        h.append('<tr style="background:#f5f5f7"><th align="left" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Sigortalı Adı Soyadı</th>'
-                 '<th align="right" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Gün</th>'
-                 '<th align="right" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Brüt Ücret</th>'
-                 '<th align="right" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">İkramiye / Eksik</th></tr>')
-        for p in tum_hzm_kisiler[:25]:
-            det_parts = []
-            if p["ikramiye"] > 0:
-                det_parts.append(f"İkramiye: {fmt_money(p['ikramiye'])} TL")
-            if p["eksik_gun"] > 0:
-                det_parts.append(f"Eksik: {p['eksik_gun']} gün")
-            h.append(
-                f'<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{e(p["ad_soyad"])}</td>'
-                f'<td align="right" style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{p["gun"]}</td>'
-                f'<td align="right" style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{e(fmt_money(p["ucret"]))} TL</td>'
-                f'<td align="right" style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{e(", ".join(det_parts) or "—")}</td></tr>'
-            )
-        if len(tum_hzm_kisiler) > 25:
-            h.append(f'<tr><td colspan="4" style="padding:6px 8px;color:#64748b">... ve {len(tum_hzm_kisiler) - 25} sigortalı (tam liste ekteki Hizmet Listesi PDF\'indedir).</td></tr>')
-        h.append("</table>")
-
-    if brd_list or pus_list:
-        h.append('<div style="font-weight:700;color:#1e3a8a;margin:10px 0 6px;font-size:13.5px">3. Ücret Bordrosu &amp; Hesap Pusulası Özeti</div>')
-        kaynak_list = brd_list if brd_list else pus_list
-        for b in kaynak_list:
-            if brd_list:
-                ozet_satir = (
-                    f'<b>Brüt:</b> {e(fmt_money(b["toplam_kazanc"]))} TL &nbsp;|&nbsp; '
-                    f'<b>SGK+İşsz:</b> {e(fmt_money(b["toplam_ssk"] + b["toplam_issizlik"]))} TL &nbsp;|&nbsp; '
-                    f'<b>Gelir+Damga V.:</b> {e(fmt_money(b["toplam_gv"] + b["toplam_dv"]))} TL &nbsp;|&nbsp; '
-                    f'<b>Ödenecek Net Maaş:</b> <b style="color:#1e3a8a">{e(fmt_money(b["toplam_net"]))} TL</b>'
-                )
-            else:
-                ozet_satir = (
-                    f'<b>Kazanç Toplam:</b> {e(fmt_money(b["toplam_kazanc"]))} TL &nbsp;|&nbsp; '
-                    f'<b>Yasal Kesinti:</b> {e(fmt_money(b["toplam_kesinti"]))} TL &nbsp;|&nbsp; '
-                    f'<b>Ödenecek Net Maaş:</b> <b style="color:#1e3a8a">{e(fmt_money(b["toplam_net"]))} TL</b>'
-                )
-            h.append(f'<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:12.5px">{ozet_satir}</div>')
-            h.append('<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 14px;font-size:12.5px;font-variant-numeric:tabular-nums">')
-            h.append('<tr style="background:#f5f5f7"><th align="left" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Personel</th>'
-                     '<th align="right" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Gün</th>'
-                     '<th align="right" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Brüt Kazanç</th>'
-                     '<th align="right" style="padding:6px 8px;border-bottom:1px solid #d2d2d7">Net Ödenen</th></tr>')
-            for p in b["personeller"][:25]:
-                brut_v = p.get("brut", p.get("kazanc", Decimal("0")))
-                h.append(
-                    f'<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{e(p["ad_soyad"])}</td>'
-                    f'<td align="right" style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{p["gun"]}</td>'
-                    f'<td align="right" style="padding:6px 8px;border-bottom:1px solid #e5e5ea">{e(fmt_money(brut_v))} TL</td>'
-                    f'<td align="right" style="padding:6px 8px;border-bottom:1px solid #e5e5ea;font-weight:700">{e(fmt_money(p["net"]))} TL</td></tr>'
-                )
-            if len(b["personeller"]) > 25:
-                h.append(f'<tr><td colspan="4" style="padding:6px 8px;color:#64748b">... ve {len(b["personeller"]) - 25} personel (tam bordro ekteki dosyadadır).</td></tr>')
-            h.append("</table>")
-
     if dosyalar:
-        h.append('<div style="background:#f8fafc;border-radius:8px;padding:10px 14px;margin:8px 0 14px;font-size:12.5px">')
+        h.append('<div style="background:#f8fafc;border-radius:8px;padding:10px 14px;margin:0 0 14px;font-size:12.5px">')
         h.append('<div style="font-weight:700;color:#1e3a8a;margin-bottom:4px">📎 Ekte Sunulan Belgeler</div>')
         for d in dosyalar:
             h.append(f'<div>• <b>{e(d["ad"])}</b> ({e(TUR_ETIKET.get(d["tur"], "Belge"))})</div>')
